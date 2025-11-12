@@ -75,6 +75,9 @@ enum APIEndpoint {
     // MARK: - WebSocket
     case webSocketURL
 
+    // MARK: - Custom
+    case custom(path: String)
+
     var path: String {
         switch self {
         // Authentication
@@ -142,6 +145,9 @@ enum APIEndpoint {
 
         // WebSocket
         case .webSocketURL: return "/ws"
+
+        // Custom
+        case .custom(let path): return path
         }
     }
 

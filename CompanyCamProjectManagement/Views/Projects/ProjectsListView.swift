@@ -221,9 +221,45 @@ struct ProjectsListView: View {
 
             // Sync API projects with local SwiftData
             await MainActor.run {
-                // For now, we'll keep local projects as source of truth
-                // In a full implementation, you'd sync the API projects to local storage
-                print("Loaded \(apiProjects.count) projects from API")
+                print("Loaded \(apiProjects.count) projects from API, syncing to local storage...")
+
+                // Get existing local projects by ID
+                let existingProjectIds = Set(projects.map { $0.id })
+
+                // Add or update projects from API
+                for apiProject in apiProjects {
+                    // Check if project already exists locally
+                    if let existingProject = projects.first(where: { $0.id == apiProject.id }) {
+                        // Update existing project
+                        existingProject.name = apiProject.name
+                        existingProject.projectDescription = apiProject.description ?? ""
+                        existingProject.industry = apiProject.industry
+                        existingProject.address = apiProject.address ?? ""
+                        existingProject.clientName = apiProject.clientName ?? ""
+                        existingProject.clientEmail = apiProject.clientEmail ?? ""
+                        existingProject.clientPhone = apiProject.clientPhone ?? ""
+                        existingProject.status = ProjectStatus(rawValue: apiProject.status.rawValue) ?? .active
+                        existingProject.lastModified = apiProject.updatedAt
+                    } else {
+                        // Create new project from API data
+                        let newProject = Project(
+                            id: apiProject.id,
+                            name: apiProject.name,
+                            industry: apiProject.industry,
+                            address: apiProject.address ?? "",
+                            clientName: apiProject.clientName ?? "",
+                            clientEmail: apiProject.clientEmail ?? "",
+                            clientPhone: apiProject.clientPhone ?? "",
+                            projectDescription: apiProject.description ?? "",
+                            status: ProjectStatus(rawValue: apiProject.status.rawValue) ?? .active
+                        )
+                        newProject.createdDate = apiProject.createdAt
+                        newProject.lastModified = apiProject.updatedAt
+                        modelContext.insert(newProject)
+                    }
+                }
+
+                print("✅ Synced \(apiProjects.count) projects to local storage")
                 isLoadingFromAPI = false
             }
         } catch {

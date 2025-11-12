@@ -24,6 +24,8 @@ struct CreateProjectView: View {
     @State private var isCreating = false
     @State private var errorMessage: String?
     @State private var showError = false
+    @State private var isRecording = false
+    @State private var isProcessingVoice = false
 
     var canSave: Bool {
         !name.isEmpty && selectedIndustry != nil && !isCreating
@@ -32,6 +34,66 @@ struct CreateProjectView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    VStack(spacing: 12) {
+                        Text("Fill out this form with a single voice message")
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                            .multilineTextAlignment(.center)
+
+                        Button {
+                            if isRecording {
+                                stopRecording()
+                            } else {
+                                startRecording()
+                            }
+                        } label: {
+                            HStack(spacing: 12) {
+                                ZStack {
+                                    Circle()
+                                        .fill(isRecording ? Color.red : Color.blue)
+                                        .frame(width: 50, height: 50)
+
+                                    Image(systemName: isRecording ? "stop.fill" : "mic.fill")
+                                        .font(.title2)
+                                        .foregroundColor(.white)
+                                }
+
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(isRecording ? "Recording..." : "Start Recording")
+                                        .font(.headline)
+                                    Text("Try it!")
+                                        .font(.caption)
+                                        .foregroundColor(.green)
+                                        .bold()
+                                }
+
+                                Spacer()
+                            }
+                            .padding(.vertical, 8)
+                        }
+                        .disabled(isProcessingVoice || isCreating)
+
+                        // Voice wave animation while recording
+                        if isRecording {
+                            VoiceWaveView()
+                                .frame(height: 60)
+                                .padding(.horizontal)
+                        }
+
+                        if isProcessingVoice {
+                            HStack(spacing: 8) {
+                                ProgressView()
+                                    .scaleEffect(0.8)
+                                Text("Processing voice message...")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+
                 Section("Project Information") {
                     TextField("Project Name", text: $name)
                         .accessibilityLabel("Project name input")
@@ -139,6 +201,49 @@ struct CreateProjectView: View {
                                 .fill(Color(.systemGray))
                         )
                     }
+                }
+            }
+        }
+    }
+
+    private func startRecording() {
+        isRecording = true
+        VoiceRecordingService.shared.startRecording()
+    }
+
+    private func stopRecording() {
+        isRecording = false
+        isProcessingVoice = true
+
+        Task {
+            do {
+                let audioData = try await VoiceRecordingService.shared.stopRecording()
+                let result = try await VoiceService.shared.parseProjectForm(audioData: audioData)
+
+                await MainActor.run {
+                    // Fill in the form fields
+                    name = result.name
+                    description = result.description ?? ""
+                    address = result.address ?? ""
+                    clientName = result.clientName ?? ""
+                    clientEmail = result.clientEmail ?? ""
+                    clientPhone = result.clientPhone ?? ""
+                    if let budget = result.budget {
+                        estimatedValue = budget
+                    }
+
+                    // Select industry if found
+                    if let industryName = result.industry {
+                        selectedIndustry = IndustryModel.allIndustries.first { $0.name.lowercased() == industryName.lowercased() }
+                    }
+
+                    isProcessingVoice = false
+                }
+            } catch {
+                await MainActor.run {
+                    isProcessingVoice = false
+                    errorMessage = "Failed to process voice: \(error.localizedDescription)"
+                    showError = true
                 }
             }
         }
@@ -280,6 +385,34 @@ struct IndustryPickerView: View {
                         dismiss()
                     }
                 }
+            }
+        }
+    }
+}
+
+// MARK: - Voice Wave Animation
+struct VoiceWaveView: View {
+    @State private var animationValues: [CGFloat] = Array(repeating: 0.3, count: 5)
+
+    private let timer = Timer.publish(every: 0.15, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(0..<5, id: \.self) { index in
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(Color.red)
+                    .frame(width: 8)
+                    .frame(height: 60 * animationValues[index])
+                    .animation(
+                        .easeInOut(duration: 0.3),
+                        value: animationValues[index]
+                    )
+            }
+        }
+        .onReceive(timer) { _ in
+            // Randomly animate each bar to simulate voice input
+            for i in 0..<5 {
+                animationValues[i] = CGFloat.random(in: 0.3...1.0)
             }
         }
     }

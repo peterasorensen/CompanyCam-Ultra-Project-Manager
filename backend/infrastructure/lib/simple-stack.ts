@@ -279,6 +279,17 @@ export class SimpleStack extends cdk.Stack {
       entry: path.join(__dirname, '../../src/functions/checklists/update.ts'),
     });
 
+    const voiceParseProjectFormFunction = new nodejs.NodejsFunction(this, 'VoiceParseProjectForm', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-voice-parse-project-form`,
+      entry: path.join(__dirname, '../../src/functions/voice/parse-project-form.ts'),
+      timeout: cdk.Duration.seconds(60), // Longer timeout for AI processing
+      environment: {
+        ...commonLambdaProps.environment,
+        OPENAI_API_KEY: process.env.OPENAI_API_KEY || '',
+      },
+    });
+
     // ========================================
     // API GATEWAY - Simple REST API
     // ========================================
@@ -339,6 +350,12 @@ export class SimpleStack extends cdk.Stack {
       authorizationType: apigateway.AuthorizationType.COGNITO,
     });
     checklists.addResource('{id}').addMethod('PUT', new apigateway.LambdaIntegration(checklistsUpdateFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
+
+    const voice = api.root.addResource('voice');
+    voice.addResource('parse-project-form').addMethod('POST', new apigateway.LambdaIntegration(voiceParseProjectFormFunction), {
       authorizer,
       authorizationType: apigateway.AuthorizationType.COGNITO,
     });

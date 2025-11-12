@@ -64,7 +64,8 @@ actor APIClient {
         _ endpoint: APIEndpoint,
         method: HTTPMethod = .get,
         body: Encodable? = nil,
-        headers: [String: String] = [:]
+        headers: [String: String] = [:],
+        isRetryAfterRefresh: Bool = false
     ) async throws -> T {
         var lastError: Error?
 
@@ -98,6 +99,26 @@ actor APIClient {
                 decoder.dateDecodingStrategy = .iso8601
 
                 return try decoder.decode(T.self, from: data)
+
+            } catch APIError.unauthorized {
+                // If we get 401 and haven't tried refreshing yet, attempt token refresh
+                if !isRetryAfterRefresh {
+                    print("🔄 Token expired, attempting refresh...")
+                    do {
+                        try await AuthenticationService.shared.refreshToken()
+                        print("✅ Token refreshed successfully, retrying request...")
+                        // Retry the request with the new token (only once)
+                        return try await request(endpoint, method: method, body: body, headers: headers, isRetryAfterRefresh: true)
+                    } catch {
+                        print("❌ Token refresh failed: \(error)")
+                        // If refresh fails, sign out the user
+                        await AuthenticationService.shared.signOut()
+                        throw APIError.unauthorized
+                    }
+                } else {
+                    // Already tried refreshing, give up
+                    throw APIError.unauthorized
+                }
 
             } catch {
                 lastError = error
