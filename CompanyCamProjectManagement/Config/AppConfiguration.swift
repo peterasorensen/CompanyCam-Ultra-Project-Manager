@@ -8,19 +8,23 @@
 import Foundation
 
 struct AppConfiguration {
-    // API Keys - Injected at build time from Config.xcconfig
+    // API Keys - Injected at build time from environment variables or Config.xcconfig
     static let openAIAPIKey: String = ProcessInfo.processInfo.environment["OPENAI_API_KEY"] ?? ""
     static let replicateAPIKey: String = ProcessInfo.processInfo.environment["REPLICATE_API_KEY"] ?? ""
-    static let backendAPIKey: String = ProcessInfo.processInfo.environment["BACKEND_API_KEY"] ?? ""
 
     // Backend configuration
     static let backendBaseURL: String = {
         #if DEBUG
-        return "https://api-dev.companycam.com"
+        return "https://p9j1rtwfbe.execute-api.us-east-1.amazonaws.com/prod"
         #else
         return "https://api.companycam.com"
         #endif
     }()
+
+    // AWS Cognito configuration
+    static let cognitoUserPoolId = "us-east-1_VK25joRoN"
+    static let cognitoClientId = "1c0lmmnpfi9igfm818r9jojh0u"
+    static let cognitoRegion = "us-east-1"
 
     // Feature flags
     static let enableVoiceFeedback = true // P2 feature
@@ -39,7 +43,16 @@ struct AppConfiguration {
     static let targetResponseTime = 2.0 // 2 seconds per PRD
     static let targetAccuracy = 0.90 // 90% per PRD
 
-    // Validate configuration
+    // Check if AI features are available
+    static var hasOpenAI: Bool {
+        !openAIAPIKey.isEmpty
+    }
+
+    static var hasReplicate: Bool {
+        !replicateAPIKey.isEmpty
+    }
+
+    // Validate configuration - throws error if required AI keys are missing
     static func validate() -> [String] {
         var errors: [String] = []
 
@@ -49,10 +62,6 @@ struct AppConfiguration {
 
         if replicateAPIKey.isEmpty {
             errors.append("Replicate API key not configured")
-        }
-
-        if backendAPIKey.isEmpty {
-            errors.append("Backend API key not configured")
         }
 
         return errors

@@ -1,0 +1,379 @@
+import * as cdk from 'aws-cdk-lib';
+import * as rds from 'aws-cdk-lib/aws-rds';
+import * as ec2 from 'aws-cdk-lib/aws-ec2';
+import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as nodejs from 'aws-cdk-lib/aws-lambda-nodejs';
+import * as apigateway from 'aws-cdk-lib/aws-apigateway';
+import * as cognito from 'aws-cdk-lib/aws-cognito';
+import * as iam from 'aws-cdk-lib/aws-iam';
+import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
+import * as logs from 'aws-cdk-lib/aws-logs';
+import { Construct } from 'constructs';
+import * as path from 'path';
+
+export interface SimpleStackProps extends cdk.StackProps {
+  config: any;
+}
+
+export class SimpleStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props: SimpleStackProps) {
+    super(scope, id, props);
+
+    const { config } = props;
+
+    // ========================================
+    // S3 BUCKETS - Simple storage
+    // ========================================
+    const photosBucket = new s3.Bucket(this, 'PhotosBucket', {
+      bucketName: `${config.environment}-companycam-photos-${this.account}`,
+      versioned: false,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+      autoDeleteObjects: true,
+      cors: [{
+        allowedMethods: [s3.HttpMethods.GET, s3.HttpMethods.PUT, s3.HttpMethods.POST],
+        allowedOrigins: ['*'],
+        allowedHeaders: ['*'],
+      }],
+    });
+
+    const videosBucket = new s3.Bucket(this, 'VideosBucket', {
+      bucketName: `${config.environment}-companycam-videos-${this.account}`,
+      versioned: false,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+      autoDeleteObjects: true,
+      cors: [{
+        allowedMethods: [s3.HttpMethods.GET, s3.HttpMethods.PUT, s3.HttpMethods.POST],
+        allowedOrigins: ['*'],
+        allowedHeaders: ['*'],
+      }],
+    });
+
+    const reportsBucket = new s3.Bucket(this, 'ReportsBucket', {
+      bucketName: `${config.environment}-companycam-reports-${this.account}`,
+      versioned: false,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+      autoDeleteObjects: true,
+    });
+
+    // ========================================
+    // COGNITO - Managed Auth (way better than DIY!)
+    // ========================================
+    const userPool = new cognito.UserPool(this, 'UserPool', {
+      userPoolName: `${config.environment}-companycam-users`,
+      selfSignUpEnabled: true,
+      signInAliases: {
+        email: true,
+      },
+      autoVerify: {
+        email: true,
+      },
+      passwordPolicy: {
+        minLength: 8,
+        requireLowercase: true,
+        requireUppercase: true,
+        requireDigits: true,
+        requireSymbols: false,
+      },
+      accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+
+    // Cognito App Client for mobile app
+    const userPoolClient = userPool.addClient('AppClient', {
+      userPoolClientName: `${config.environment}-companycam-app`,
+      authFlows: {
+        userPassword: true,
+        userSrp: true,
+        custom: true,
+        adminUserPassword: true,
+      },
+      generateSecret: false, // Mobile apps don't need secret
+      preventUserExistenceErrors: true,
+      accessTokenValidity: cdk.Duration.hours(1),
+      idTokenValidity: cdk.Duration.hours(1),
+      refreshTokenValidity: cdk.Duration.days(30),
+    });
+
+    // API Gateway Authorizer using Cognito
+    const authorizer = new apigateway.CognitoUserPoolsAuthorizer(this, 'CognitoAuthorizer', {
+      cognitoUserPools: [userPool],
+      authorizerName: `${config.environment}-companycam-authorizer`,
+    });
+
+    // ========================================
+    // MINIMAL VPC - Just for RDS (no NAT gateways!)
+    // ========================================
+    const vpc = new ec2.Vpc(this, 'VPC', {
+      maxAzs: 2,
+      natGateways: 0,
+      subnetConfiguration: [
+        {
+          name: 'Public',
+          subnetType: ec2.SubnetType.PUBLIC,
+          cidrMask: 24,
+        },
+      ],
+    });
+
+    // ========================================
+    // RDS POSTGRES - Publicly accessible, simple setup
+    // ========================================
+    const dbSecret = new secretsmanager.Secret(this, 'DBSecret', {
+      secretName: `${config.environment}/companycam/db-credentials`,
+      generateSecretString: {
+        secretStringTemplate: JSON.stringify({ username: 'dbadmin' }),
+        generateStringKey: 'password',
+        excludePunctuation: true,
+        passwordLength: 32,
+      },
+    });
+
+    // Simple database - publicly accessible, no VPC complexity
+    const database = new rds.DatabaseInstance(this, 'Database', {
+      instanceIdentifier: `${config.environment}-companycam-db`,
+      engine: rds.DatabaseInstanceEngine.postgres({ version: rds.PostgresEngineVersion.VER_15 }),
+      instanceType: ec2.InstanceType.of(ec2.InstanceClass.T3, ec2.InstanceSize.MICRO),
+      credentials: rds.Credentials.fromSecret(dbSecret),
+      databaseName: 'companycam',
+      vpc,
+      vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
+      allocatedStorage: 20,
+      maxAllocatedStorage: 100,
+      publiclyAccessible: true,
+      deletionProtection: false,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+      backupRetention: cdk.Duration.days(7),
+    });
+
+    // Allow access from anywhere (secured by password)
+    database.connections.allowFromAnyIpv4(ec2.Port.tcp(5432), 'Allow Postgres from anywhere');
+
+    // ========================================
+    // LAMBDA FUNCTIONS - No VPC, simple setup
+    // ========================================
+    const lambdaRole = new iam.Role(this, 'LambdaRole', {
+      assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
+      managedPolicies: [
+        iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSLambdaBasicExecutionRole'),
+      ],
+    });
+
+    // Grant S3 access
+    photosBucket.grantReadWrite(lambdaRole);
+    videosBucket.grantReadWrite(lambdaRole);
+    reportsBucket.grantReadWrite(lambdaRole);
+
+    // Grant secrets access
+    dbSecret.grantRead(lambdaRole);
+
+    // Common Lambda environment
+    const lambdaEnvironment = {
+      ENVIRONMENT: config.environment,
+      PHOTOS_BUCKET: photosBucket.bucketName,
+      VIDEOS_BUCKET: videosBucket.bucketName,
+      REPORTS_BUCKET: reportsBucket.bucketName,
+      DATABASE_SECRET_ARN: dbSecret.secretArn,
+      DB_HOST: database.dbInstanceEndpointAddress,
+      DB_PORT: database.dbInstanceEndpointPort,
+      DB_NAME: 'companycam',
+      COGNITO_USER_POOL_ID: userPool.userPoolId,
+      COGNITO_CLIENT_ID: userPoolClient.userPoolClientId,
+    };
+
+    // Common Lambda props - NO VPC!
+    const commonLambdaProps = {
+      runtime: lambda.Runtime.NODEJS_18_X,
+      memorySize: 512,
+      timeout: cdk.Duration.seconds(30),
+      environment: lambdaEnvironment,
+      role: lambdaRole,
+      bundling: {
+        externalModules: [
+          'aws-sdk',
+          '@aws-sdk/*',
+          'pg-native',
+          '@mapbox/node-pre-gyp',
+          'mock-aws-s3',
+          'nock',
+        ],
+      },
+    };
+
+    // Create Lambda functions
+    const authLoginFunction = new nodejs.NodejsFunction(this, 'AuthLogin', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-auth-login`,
+      entry: path.join(__dirname, '../../src/functions/auth/login.ts'),
+    });
+
+    const authRegisterFunction = new nodejs.NodejsFunction(this, 'AuthRegister', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-auth-register`,
+      entry: path.join(__dirname, '../../src/functions/auth/register.ts'),
+    });
+
+    const authRefreshFunction = new nodejs.NodejsFunction(this, 'AuthRefresh', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-auth-refresh`,
+      entry: path.join(__dirname, '../../src/functions/auth/refresh.ts'),
+    });
+
+    const projectsCreateFunction = new nodejs.NodejsFunction(this, 'ProjectsCreate', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-projects-create`,
+      entry: path.join(__dirname, '../../src/functions/projects/create.ts'),
+    });
+
+    const projectsListFunction = new nodejs.NodejsFunction(this, 'ProjectsList', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-projects-list`,
+      entry: path.join(__dirname, '../../src/functions/projects/list.ts'),
+    });
+
+    const projectsGetFunction = new nodejs.NodejsFunction(this, 'ProjectsGet', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-projects-get`,
+      entry: path.join(__dirname, '../../src/functions/projects/get.ts'),
+    });
+
+    const projectsUpdateFunction = new nodejs.NodejsFunction(this, 'ProjectsUpdate', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-projects-update`,
+      entry: path.join(__dirname, '../../src/functions/projects/update.ts'),
+    });
+
+    const projectsDeleteFunction = new nodejs.NodejsFunction(this, 'ProjectsDelete', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-projects-delete`,
+      entry: path.join(__dirname, '../../src/functions/projects/delete.ts'),
+    });
+
+    const photosUploadFunction = new nodejs.NodejsFunction(this, 'PhotosUpload', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-photos-upload`,
+      entry: path.join(__dirname, '../../src/functions/photos/upload.ts'),
+    });
+
+    const photosListFunction = new nodejs.NodejsFunction(this, 'PhotosList', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-photos-list`,
+      entry: path.join(__dirname, '../../src/functions/photos/list.ts'),
+    });
+
+    const photosGetFunction = new nodejs.NodejsFunction(this, 'PhotosGet', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-photos-get`,
+      entry: path.join(__dirname, '../../src/functions/photos/get.ts'),
+    });
+
+    const checklistsCreateFunction = new nodejs.NodejsFunction(this, 'ChecklistsCreate', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-checklists-create`,
+      entry: path.join(__dirname, '../../src/functions/checklists/create.ts'),
+    });
+
+    const checklistsUpdateFunction = new nodejs.NodejsFunction(this, 'ChecklistsUpdate', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-checklists-update`,
+      entry: path.join(__dirname, '../../src/functions/checklists/update.ts'),
+    });
+
+    // ========================================
+    // API GATEWAY - Simple REST API
+    // ========================================
+    const api = new apigateway.RestApi(this, 'Api', {
+      restApiName: `${config.environment}-companycam-api`,
+      defaultCorsPreflightOptions: {
+        allowOrigins: apigateway.Cors.ALL_ORIGINS,
+        allowMethods: apigateway.Cors.ALL_METHODS,
+      },
+    });
+
+    // API Routes
+    const auth = api.root.addResource('auth');
+    auth.addResource('login').addMethod('POST', new apigateway.LambdaIntegration(authLoginFunction));
+    auth.addResource('register').addMethod('POST', new apigateway.LambdaIntegration(authRegisterFunction));
+    auth.addResource('refresh').addMethod('POST', new apigateway.LambdaIntegration(authRefreshFunction));
+
+    const projects = api.root.addResource('projects');
+    projects.addMethod('GET', new apigateway.LambdaIntegration(projectsListFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
+    projects.addMethod('POST', new apigateway.LambdaIntegration(projectsCreateFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
+    const projectById = projects.addResource('{id}');
+    projectById.addMethod('GET', new apigateway.LambdaIntegration(projectsGetFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
+    projectById.addMethod('PUT', new apigateway.LambdaIntegration(projectsUpdateFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
+    projectById.addMethod('DELETE', new apigateway.LambdaIntegration(projectsDeleteFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
+
+    const photos = api.root.addResource('photos');
+    photos.addMethod('GET', new apigateway.LambdaIntegration(photosListFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
+    photos.addResource('upload').addMethod('POST', new apigateway.LambdaIntegration(photosUploadFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
+    photos.addResource('{id}').addMethod('GET', new apigateway.LambdaIntegration(photosGetFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
+
+    const checklists = api.root.addResource('checklists');
+    checklists.addMethod('POST', new apigateway.LambdaIntegration(checklistsCreateFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
+    checklists.addResource('{id}').addMethod('PUT', new apigateway.LambdaIntegration(checklistsUpdateFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
+
+    // ========================================
+    // OUTPUTS
+    // ========================================
+    new cdk.CfnOutput(this, 'ApiUrl', {
+      value: api.url,
+      description: 'API Gateway URL',
+    });
+
+    new cdk.CfnOutput(this, 'UserPoolId', {
+      value: userPool.userPoolId,
+      description: 'Cognito User Pool ID',
+    });
+
+    new cdk.CfnOutput(this, 'UserPoolClientId', {
+      value: userPoolClient.userPoolClientId,
+      description: 'Cognito User Pool Client ID',
+    });
+
+    new cdk.CfnOutput(this, 'DatabaseEndpoint', {
+      value: database.dbInstanceEndpointAddress,
+      description: 'RDS Endpoint',
+    });
+
+    new cdk.CfnOutput(this, 'DatabaseSecretArn', {
+      value: dbSecret.secretArn,
+      description: 'Database credentials secret ARN',
+    });
+
+    new cdk.CfnOutput(this, 'PhotosBucketOutput', {
+      value: photosBucket.bucketName,
+      description: 'Photos S3 bucket',
+    });
+  }
+}

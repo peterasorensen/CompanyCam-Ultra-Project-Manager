@@ -1,1 +1,0 @@
-"""AI Volume Estimator Worker"""

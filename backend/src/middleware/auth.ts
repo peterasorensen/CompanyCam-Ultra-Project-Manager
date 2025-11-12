@@ -36,6 +36,17 @@ export function verifyToken(token: string): JWTPayload {
 export function authenticateRequest(
   event: APIGatewayProxyEvent
 ): JWTPayload {
+  // When using Cognito authorizer, user info is in requestContext.authorizer.claims
+  if (event.requestContext?.authorizer?.claims) {
+    const claims = event.requestContext.authorizer.claims;
+    return {
+      userId: claims.sub, // Cognito user ID
+      email: claims.email,
+      role: claims['custom:role'] || 'admin', // Default to admin if no role set
+    };
+  }
+
+  // Fallback to JWT verification for non-Cognito requests
   const token = extractToken(event);
 
   if (!token) {

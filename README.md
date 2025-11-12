@@ -4,6 +4,7 @@ Full-featured iOS app for contractors with AI-powered photo analysis and voice-c
 
 ## Features
 
+- **AWS Cognito Authentication**: Secure email-based login with JWT tokens, automatic refresh, and Keychain storage
 - **AI Photo Analysis**: Automatic damage detection (17 types), material counting (24 types), and volume estimation
 - **Voice Commands**: Natural language checklist updates - "Mark roof inspection complete"
 - **Industry Templates**: Pre-built workflows for 19 contractor industries
@@ -15,7 +16,7 @@ Full-featured iOS app for contractors with AI-powered photo analysis and voice-c
 
 - Swift 5.9+, SwiftUI, iOS 16.0+
 - OpenAI GPT-4 Vision & Whisper for AI features
-- AWS backend (RDS Postgres, Lambda, S3, API Gateway)
+- AWS backend (Cognito, RDS Postgres, Lambda, S3, API Gateway)
 - MVVM architecture with async/await and Combine
 
 ## Quick Start
@@ -30,16 +31,19 @@ Full-featured iOS app for contractors with AI-powered photo analysis and voice-c
 # Drag CompanyCamProjectManagement/ folder into project navigator
 ```
 
-### 2. Configure API Keys
+### 2. Authentication Setup
 
-Edit `CompanyCamProjectManagement/App/Configuration.swift`:
+AWS Cognito is pre-configured in `Config/AppConfiguration.swift`:
 
 ```swift
-static let openAIAPIKey = "sk-proj-..."        // platform.openai.com
-static let replicateAPIKey = "r8_..."          // replicate.com
-static let backendAPIURL = "https://abc.execute-api.us-east-1.amazonaws.com/prod"
-static let s3BucketPhotos = "companycam-photos-prod"
+static let cognitoUserPoolId = "us-east-1_VK25joRoN"
+static let cognitoClientId = "1c0lmmnpfi9igfm818r9jojh0u"
+static let backendBaseURL = "https://p9j1rtwfbe.execute-api.us-east-1.amazonaws.com/prod"
 ```
+
+**First Run**: Tap "Sign Up" to create an account. Check your email for verification link before signing in.
+
+See `AUTHENTICATION.md` for complete auth documentation.
 
 ### 3. Build and Run
 
@@ -49,14 +53,16 @@ Press `Cmd + R`. Camera features require a physical device.
 
 ```
 CompanyCamProjectManagement/
-├── App/                      # Configuration, DI container
+├── Config/                   # App configuration (Cognito, API keys)
 ├── Models/                   # Data models
 │   └── IndustryTemplates/    # 19 industry configs
-├── Services/                 # Business logic
+├── Services/                 # Business logic (Auth, AI, Voice, Sync)
 ├── AIDetection/              # Damage/material/volume detection
-├── Networking/               # API client, S3 upload, offline sync
-├── ViewModels/               # MVVM presentation
+├── Networking/               # API client, Auth manager, S3 upload
+├── ViewModels/               # MVVM presentation (Auth, Projects, etc.)
 ├── Views/                    # SwiftUI interface
+│   ├── Auth/                 # Login, SignUp screens
+│   └── ...                   # Projects, Camera, Checklists, Reports
 └── AWS-Architecture/         # Backend deployment specs
 ```
 

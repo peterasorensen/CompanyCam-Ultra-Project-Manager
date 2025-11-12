@@ -44,7 +44,7 @@ struct ChecklistDetailView: View {
 
                     Spacer()
 
-                    CircularProgressView(progress: checklist.progressPercentage)
+                    CircularProgressView(progress: checklist.progressPercentage / 100, color: .blue)
                 }
 
                 ProgressView(value: checklist.progressPercentage, total: 100)
@@ -385,41 +385,6 @@ struct VoiceNoteRow: View {
     }
 }
 */
-
-struct CircularProgressView: View {
-    let progress: Double
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .stroke(Color.gray.opacity(0.2), lineWidth: 6)
-
-            Circle()
-                .trim(from: 0, to: progress / 100)
-                .stroke(progressColor, lineWidth: 6)
-                .rotationEffect(.degrees(-90))
-                .animation(.spring(response: 0.5), value: progress)
-
-            VStack(spacing: 2) {
-                Text("\(Int(progress))%")
-                    .font(.title3)
-                    .fontWeight(.bold)
-                    .foregroundColor(progressColor)
-            }
-        }
-        .frame(width: 70, height: 70)
-    }
-
-    private var progressColor: Color {
-        if progress == 100 {
-            return .green
-        } else if progress > 50 {
-            return .blue
-        } else {
-            return .orange
-        }
-    }
-}
 
 struct AddTaskView: View {
     @Bindable var checklist: Checklist

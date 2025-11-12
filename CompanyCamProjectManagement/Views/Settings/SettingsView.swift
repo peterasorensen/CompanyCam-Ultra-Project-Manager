@@ -14,9 +14,9 @@ struct SettingsView: View {
     @AppStorage("enableNotifications") private var enableNotifications = true
     @AppStorage("preferredIndustry") private var preferredIndustry = "Roofing"
 
-    @State private var userName = "John Doe"
-    @State private var userEmail = "john@example.com"
+    @StateObject private var authService = AuthenticationService.shared
     @State private var showingAbout = false
+    @State private var showingSignOutConfirmation = false
 
     var body: some View {
         NavigationStack {
@@ -29,19 +29,21 @@ struct SettingsView: View {
                             .foregroundColor(.blue)
 
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(userName)
+                            Text(authService.currentUser?.email ?? "User")
                                 .font(.headline)
-                            Text(userEmail)
-                                .font(.subheadline)
-                                .foregroundColor(.secondary)
+                            if let emailVerified = authService.currentUser?.emailVerified {
+                                HStack(spacing: 4) {
+                                    Image(systemName: emailVerified ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                                        .font(.caption)
+                                        .foregroundColor(emailVerified ? .green : .orange)
+                                    Text(emailVerified ? "Verified" : "Not Verified")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                }
+                            }
                         }
 
                         Spacer()
-
-                        Button("Edit") {
-                            // Edit profile
-                        }
-                        .buttonStyle(.bordered)
                     }
                     .padding(.vertical, 8)
                 }
@@ -167,11 +169,11 @@ struct SettingsView: View {
                 // Account
                 Section {
                     Button(role: .destructive) {
-                        // Sign out
+                        showingSignOutConfirmation = true
                     } label: {
                         HStack {
                             Spacer()
-                            Text("Sign Out")
+                            Label("Sign Out", systemImage: "arrow.right.square")
                             Spacer()
                         }
                     }
@@ -180,6 +182,14 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .sheet(isPresented: $showingAbout) {
                 AboutView()
+            }
+            .confirmationDialog("Are you sure you want to sign out?", isPresented: $showingSignOutConfirmation, titleVisibility: .visible) {
+                Button("Sign Out", role: .destructive) {
+                    authService.signOut()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("You'll need to sign in again to access your projects.")
             }
         }
     }

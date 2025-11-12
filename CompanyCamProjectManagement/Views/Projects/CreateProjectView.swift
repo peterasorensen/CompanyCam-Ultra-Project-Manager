@@ -21,9 +21,12 @@ struct CreateProjectView: View {
     @State private var clientEmail = ""
     @State private var estimatedValue: Double = 0
     @State private var showingIndustryPicker = false
+    @State private var isCreating = false
+    @State private var errorMessage: String?
+    @State private var showError = false
 
     var canSave: Bool {
-        !name.isEmpty && selectedIndustry != nil
+        !name.isEmpty && selectedIndustry != nil && !isCreating
     }
 
     var body: some View {
@@ -108,42 +111,105 @@ struct CreateProjectView: View {
             .sheet(isPresented: $showingIndustryPicker) {
                 IndustryPickerView(selectedIndustry: $selectedIndustry)
             }
+            .alert("Error Creating Project", isPresented: $showError) {
+                Button("OK") {
+                    showError = false
+                }
+            } message: {
+                Text(errorMessage ?? "An unknown error occurred")
+            }
+            .disabled(isCreating)
+            .overlay {
+                if isCreating {
+                    ZStack {
+                        Color.black.opacity(0.3)
+                            .ignoresSafeArea()
+
+                        VStack(spacing: 16) {
+                            ProgressView()
+                                .scaleEffect(1.5)
+                                .tint(.white)
+                            Text("Creating Project...")
+                                .foregroundColor(.white)
+                                .font(.headline)
+                        }
+                        .padding(32)
+                        .background(
+                            RoundedRectangle(cornerRadius: 16)
+                                .fill(Color(.systemGray))
+                        )
+                    }
+                }
+            }
         }
     }
 
     private func createProject() {
         guard let industry = selectedIndustry else { return }
 
-        let project = Project(
-            name: name,
-            descriptionText: description,
-            industry: industry.name,
-            address: address,
-            estimatedValue: estimatedValue,
-            clientName: clientName,
-            clientPhone: clientPhone,
-            clientEmail: clientEmail
-        )
+        isCreating = true
+        errorMessage = nil
 
-        // Create default checklist based on industry
-        let industryEnum = Industry(rawValue: industry.name) ?? .generalContracting
-        let checklist = Checklist(
-            projectId: project.id.uuidString,
-            title: "Project Checklist",
-            description: "Default checklist for \(industry.name) project",
-            industry: industryEnum,
-            createdBy: "System"
-        )
+        Task {
+            do {
+                // Call the backend API to create the project
+                let apiProject = try await ProjectService.shared.createProject(
+                    name: name,
+                    description: description.isEmpty ? nil : description,
+                    industry: industry.name,
+                    address: address.isEmpty ? "" : address,
+                    clientName: clientName.isEmpty ? nil : clientName,
+                    clientEmail: clientEmail.isEmpty ? nil : clientEmail,
+                    clientPhone: clientPhone.isEmpty ? nil : clientPhone,
+                    budget: estimatedValue > 0 ? estimatedValue : nil
+                )
 
-        project.checklists.append(checklist)
+                // Also save to local SwiftData for offline access
+                let project = Project(
+                    name: name,
+                    descriptionText: description,
+                    industry: industry.name,
+                    address: address,
+                    estimatedValue: estimatedValue,
+                    clientName: clientName,
+                    clientPhone: clientPhone,
+                    clientEmail: clientEmail
+                )
 
-        modelContext.insert(project)
+                // Create default checklist based on industry
+                let industryEnum = Industry(rawValue: industry.name) ?? .generalContracting
+                let checklist = Checklist(
+                    projectId: project.id.uuidString,
+                    title: "Project Checklist",
+                    description: "Default checklist for \(industry.name) project",
+                    industry: industryEnum,
+                    createdBy: "System"
+                )
 
-        do {
-            try modelContext.save()
-            dismiss()
-        } catch {
-            print("Error saving project: \(error)")
+                project.checklists.append(checklist)
+
+                await MainActor.run {
+                    modelContext.insert(project)
+
+                    do {
+                        try modelContext.save()
+                        isCreating = false
+                        dismiss()
+                    } catch {
+                        print("Error saving project locally: \(error)")
+                        isCreating = false
+                        dismiss() // Still dismiss even if local save fails since API succeeded
+                    }
+                }
+
+            } catch {
+                await MainActor.run {
+                    isCreating = false
+                    errorMessage = error.localizedDescription
+                    showError = true
+                    print("Error creating project: \(error)")
+                }
+            }
         }
     }
 

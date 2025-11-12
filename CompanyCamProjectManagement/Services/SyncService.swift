@@ -11,7 +11,6 @@ import Combine
 @Observable
 class SyncService {
     private let baseURL: String
-    private let apiKey: String
     private let session: URLSession
     private var syncQueue: OperationQueue
     private var offlineQueue: [SyncOperation] = []
@@ -21,9 +20,8 @@ class SyncService {
     private var webSocketTask: URLSessionWebSocketTask?
     private var subscribers: [UUID: (SyncEvent) -> Void] = [:]
 
-    init(baseURL: String, apiKey: String) {
+    init(baseURL: String) {
         self.baseURL = baseURL
-        self.apiKey = apiKey
 
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 30.0
@@ -214,7 +212,12 @@ class SyncService {
 
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+
+        // Use Cognito token from AuthenticationService
+        if let token = AuthenticationService.shared.getAccessToken() {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = data
 
@@ -240,7 +243,11 @@ class SyncService {
 
         var request = URLRequest(url: url)
         request.httpMethod = "DELETE"
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+
+        // Use Cognito token from AuthenticationService
+        if let token = AuthenticationService.shared.getAccessToken() {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
 
         let (_, response) = try await session.data(for: request)
 
@@ -263,7 +270,12 @@ class SyncService {
 
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+
+        // Use Cognito token from AuthenticationService
+        if let token = AuthenticationService.shared.getAccessToken() {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = data
 
@@ -289,7 +301,11 @@ class SyncService {
 
         var request = URLRequest(url: url)
         request.httpMethod = "DELETE"
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+
+        // Use Cognito token from AuthenticationService
+        if let token = AuthenticationService.shared.getAccessToken() {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
 
         let (_, response) = try await session.data(for: request)
 

@@ -11,6 +11,7 @@ import SwiftData
 @main
 struct CompanyCamProjectManagementApp: App {
     @StateObject private var coordinator: AppCoordinator
+    @StateObject private var authService = AuthenticationService.shared
 
     var sharedModelContainer: ModelContainer = {
         let schema = Schema([
@@ -53,8 +54,14 @@ struct CompanyCamProjectManagementApp: App {
 
     var body: some Scene {
         WindowGroup {
-            MainTabView()
-                .environmentObject(coordinator)
+            Group {
+                if authService.isAuthenticated {
+                    MainTabView()
+                        .environmentObject(coordinator)
+                } else {
+                    AuthView()
+                }
+            }
         }
         .modelContainer(sharedModelContainer)
     }

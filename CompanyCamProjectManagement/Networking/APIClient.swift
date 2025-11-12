@@ -16,7 +16,6 @@ actor APIClient {
 
     private let baseURL: URL
     private let session: URLSession
-    private let authManager: AuthManager
     private let retryPolicy: RetryPolicy
 
     // MARK: - Configuration
@@ -27,7 +26,7 @@ actor APIClient {
         let maxRetries: Int
 
         static let production = Configuration(
-            baseURL: "https://api.companycam.com/v1",
+            baseURL: "https://p9j1rtwfbe.execute-api.us-east-1.amazonaws.com/prod",
             timeout: 30,
             maxRetries: 3
         )
@@ -47,7 +46,6 @@ actor APIClient {
         }
 
         self.baseURL = url
-        self.authManager = AuthManager.shared
         self.retryPolicy = RetryPolicy(maxRetries: config.maxRetries)
 
         let configuration = URLSessionConfiguration.default
@@ -83,6 +81,12 @@ actor APIClient {
 
                 guard let httpResponse = response as? HTTPURLResponse else {
                     throw APIError.invalidResponse
+                }
+
+                // Log response details for debugging
+                print("📡 Response status: \(httpResponse.statusCode)")
+                if let responseString = String(data: data, encoding: .utf8) {
+                    print("📡 Response body (first 200 chars): \(String(responseString.prefix(200)))")
                 }
 
                 // Handle response status codes
@@ -176,9 +180,14 @@ actor APIClient {
         // Add custom headers
         headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
 
-        // Add authentication
-        if let token = await authManager.getAccessToken() {
+        // Add authentication - use Cognito token from AuthenticationService
+        if let token = AuthenticationService.shared.getAccessToken() {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            print("🔑 APIClient: Sending request to \(finalURL.absoluteString)")
+            print("🔑 Token (first 30 chars): \(String(token.prefix(30)))...")
+            print("🔑 Token length: \(token.count)")
+        } else {
+            print("⚠️ APIClient: No access token available for request to \(finalURL.absoluteString)")
         }
 
         // Add body for non-GET requests
@@ -206,8 +215,8 @@ actor APIClient {
         let boundary = "Boundary-\(UUID().uuidString)"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
 
-        // Add authentication
-        if let token = await authManager.getAccessToken() {
+        // Add authentication - use Cognito token from AuthenticationService
+        if let token = AuthenticationService.shared.getAccessToken() {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
 

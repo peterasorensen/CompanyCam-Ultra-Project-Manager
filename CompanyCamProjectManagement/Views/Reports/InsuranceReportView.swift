@@ -494,48 +494,1763 @@ enum ReportType {
     }
 }
 
-// Placeholder views for other report types
+// Delivery Confirmation Report
 struct DeliveryConfirmationView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Query private var projects: [Project]
+
+    @State private var selectedProject: Project?
+    @State private var selectedPhotos: Set<UUID> = []
+    @State private var deliveryDate = Date()
+    @State private var expectedQuantity = ""
+    @State private var actualQuantity = ""
+    @State private var materialType = ""
+    @State private var supplierName = ""
+    @State private var poNumber = ""
+    @State private var deliveryNotes = ""
+    @State private var showingPreview = false
+    @State private var confirmationStatus: DeliveryStatus = .confirmed
+
+    var materialPhotos: [Photo] {
+        selectedProject?.photos.filter { $0.materialType != nil } ?? []
+    }
+
     var body: some View {
-        Text("Delivery Confirmation Report")
-            .navigationTitle("Delivery Confirmation")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Header
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Delivery Confirmation Report")
+                        .font(.title2)
+                        .fontWeight(.bold)
+
+                    Text("Document and verify material deliveries with photo evidence")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                }
+                .padding()
+
+                // Project selection
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Select Project")
+                        .font(.headline)
+                        .padding(.horizontal)
+
+                    Menu {
+                        ForEach(projects) { project in
+                            Button(project.name) {
+                                selectedProject = project
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            Text(selectedProject?.name ?? "Choose a project")
+                                .foregroundColor(selectedProject == nil ? .secondary : .primary)
+                            Spacer()
+                            Image(systemName: "chevron.down")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        .padding()
+                        .background(Color.gray.opacity(0.1))
+                        .cornerRadius(12)
+                        .padding(.horizontal)
+                    }
+                }
+
+                if let _ = selectedProject {
+                    // Delivery Information
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Delivery Information")
+                            .font(.headline)
+                            .padding(.horizontal)
+
+                        VStack(spacing: 12) {
+                            // Material Type
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Material Type")
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                                TextField("e.g., Shingles, Lumber, Concrete", text: $materialType)
+                                    .padding()
+                                    .background(Color.gray.opacity(0.1))
+                                    .cornerRadius(8)
+                            }
+
+                            // Supplier Name
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Supplier Name")
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                                TextField("Supplier name", text: $supplierName)
+                                    .padding()
+                                    .background(Color.gray.opacity(0.1))
+                                    .cornerRadius(8)
+                            }
+
+                            // PO Number
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("PO Number")
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                                TextField("Purchase order number", text: $poNumber)
+                                    .padding()
+                                    .background(Color.gray.opacity(0.1))
+                                    .cornerRadius(8)
+                            }
+
+                            // Quantities
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("Expected Qty")
+                                        .font(.subheadline)
+                                        .foregroundColor(.secondary)
+                                    TextField("0", text: $expectedQuantity)
+                                        .keyboardType(.numberPad)
+                                        .padding()
+                                        .background(Color.gray.opacity(0.1))
+                                        .cornerRadius(8)
+                                }
+
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("Actual Qty")
+                                        .font(.subheadline)
+                                        .foregroundColor(.secondary)
+                                    TextField("0", text: $actualQuantity)
+                                        .keyboardType(.numberPad)
+                                        .padding()
+                                        .background(Color.gray.opacity(0.1))
+                                        .cornerRadius(8)
+                                }
+                            }
+
+                            // Delivery Date
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Delivery Date")
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                                DatePicker("", selection: $deliveryDate, displayedComponents: [.date])
+                                    .labelsHidden()
+                                    .padding()
+                                    .background(Color.gray.opacity(0.1))
+                                    .cornerRadius(8)
+                            }
+
+                            // Status
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Status")
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                                Picker("Status", selection: $confirmationStatus) {
+                                    ForEach(DeliveryStatus.allCases, id: \.self) { status in
+                                        Text(status.rawValue).tag(status)
+                                    }
+                                }
+                                .pickerStyle(.segmented)
+                            }
+                        }
+                        .padding(.horizontal)
+                    }
+
+                    // Material photos
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text("Delivery Photos")
+                                .font(.headline)
+                            Spacer()
+                            Text("\(selectedPhotos.count) selected")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        .padding(.horizontal)
+
+                        if materialPhotos.isEmpty {
+                            VStack(spacing: 12) {
+                                Text("No material photos detected")
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                                Text("Take photos of delivered materials to include in this report")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                    .multilineTextAlignment(.center)
+                            }
+                            .padding()
+                            .frame(maxWidth: .infinity)
+                            .background(Color.orange.opacity(0.1))
+                            .cornerRadius(12)
+                            .padding(.horizontal)
+                        } else {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 12) {
+                                    ForEach(materialPhotos) { photo in
+                                        MaterialPhotoCard(
+                                            photo: photo,
+                                            isSelected: selectedPhotos.contains(photo.id),
+                                            onToggle: {
+                                                if selectedPhotos.contains(photo.id) {
+                                                    selectedPhotos.remove(photo.id)
+                                                } else {
+                                                    selectedPhotos.insert(photo.id)
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                                .padding(.horizontal)
+                            }
+                        }
+                    }
+
+                    // Delivery notes
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Delivery Notes")
+                            .font(.headline)
+                            .padding(.horizontal)
+
+                        TextEditor(text: $deliveryNotes)
+                            .frame(height: 100)
+                            .padding(8)
+                            .background(Color.gray.opacity(0.1))
+                            .cornerRadius(12)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12)
+                                    .stroke(Color.gray.opacity(0.2), lineWidth: 1)
+                            )
+                            .padding(.horizontal)
+                    }
+
+                    // AI Summary
+                    if !materialPhotos.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack {
+                                Image(systemName: "brain")
+                                    .foregroundColor(.blue)
+                                Text("AI Detection Summary")
+                                    .font(.headline)
+                            }
+                            .padding(.horizontal)
+
+                            VStack(spacing: 8) {
+                                ForEach(materialPhotos.prefix(3)) { photo in
+                                    if let material = photo.materialType, let quantity = photo.estimatedQuantity {
+                                        HStack {
+                                            Image(systemName: "cube.fill")
+                                                .foregroundColor(.green)
+                                            Text("\(material): ~\(quantity) units detected")
+                                                .font(.subheadline)
+                                            Spacer()
+                                        }
+                                    }
+                                }
+                            }
+                            .padding()
+                            .background(Color.blue.opacity(0.1))
+                            .cornerRadius(12)
+                            .padding(.horizontal)
+                        }
+                    }
+
+                    // Generate button
+                    Button {
+                        showingPreview = true
+                    } label: {
+                        HStack {
+                            Image(systemName: "checkmark.circle.fill")
+                            Text("Preview Delivery Report")
+                        }
+                        .font(.headline)
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding()
+                        .background(Color.green)
+                        .cornerRadius(12)
+                    }
+                    .padding()
+                    .disabled(materialType.isEmpty || supplierName.isEmpty)
+                }
+            }
+        }
+        .navigationTitle("Delivery Confirmation")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showingPreview) {
+            if let project = selectedProject {
+                DeliveryReportPreviewView(
+                    project: project,
+                    materialType: materialType,
+                    supplierName: supplierName,
+                    poNumber: poNumber,
+                    expectedQuantity: expectedQuantity,
+                    actualQuantity: actualQuantity,
+                    deliveryDate: deliveryDate,
+                    status: confirmationStatus,
+                    selectedPhotos: Array(selectedPhotos),
+                    notes: deliveryNotes
+                )
+            }
+        }
     }
 }
 
+enum DeliveryStatus: String, CaseIterable {
+    case confirmed = "Confirmed"
+    case partial = "Partial"
+    case discrepancy = "Discrepancy"
+}
+
+struct MaterialPhotoCard: View {
+    let photo: Photo
+    let isSelected: Bool
+    let onToggle: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack(alignment: .topTrailing) {
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(Color.gray.opacity(0.2))
+                    .frame(width: 150, height: 150)
+                    .overlay(
+                        Image(systemName: "cube.box.fill")
+                            .font(.largeTitle)
+                            .foregroundColor(.gray)
+                    )
+
+                Button(action: onToggle) {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.title2)
+                        .foregroundColor(isSelected ? .green : .white)
+                        .background(
+                            Circle()
+                                .fill(isSelected ? Color.white : Color.black.opacity(0.3))
+                                .frame(width: 30, height: 30)
+                        )
+                }
+                .padding(8)
+
+                VStack {
+                    Spacer()
+                    if let material = photo.materialType {
+                        HStack {
+                            Image(systemName: "cube.fill")
+                                .font(.caption)
+                            Text(material)
+                                .font(.caption)
+                                .fontWeight(.medium)
+                                .lineLimit(1)
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.green)
+                        .cornerRadius(6)
+                        .padding(8)
+                    }
+                }
+            }
+
+            Text(photo.captureDate, style: .date)
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .padding(.top, 4)
+        }
+    }
+}
+
+struct DeliveryReportPreviewView: View {
+    let project: Project
+    let materialType: String
+    let supplierName: String
+    let poNumber: String
+    let expectedQuantity: String
+    let actualQuantity: String
+    let deliveryDate: Date
+    let status: DeliveryStatus
+    let selectedPhotos: [UUID]
+    let notes: String
+
+    @Environment(\.dismiss) private var dismiss
+
+    var statusColor: Color {
+        switch status {
+        case .confirmed: return .green
+        case .partial: return .orange
+        case .discrepancy: return .red
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    // Report header
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Delivery Confirmation Report")
+                            .font(.title)
+                            .fontWeight(.bold)
+
+                        HStack {
+                            Text("Generated: \(Date(), style: .date)")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            Spacer()
+                            HStack {
+                                Circle()
+                                    .fill(statusColor)
+                                    .frame(width: 8, height: 8)
+                                Text(status.rawValue)
+                                    .font(.caption)
+                                    .fontWeight(.medium)
+                                    .foregroundColor(statusColor)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(statusColor.opacity(0.2))
+                            .cornerRadius(12)
+                        }
+                    }
+                    .padding()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.green.opacity(0.1))
+
+                    // Project information
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Project Details")
+                            .font(.headline)
+
+                        DetailGrid(items: [
+                            ("Project Name", project.name),
+                            ("Client", project.clientName.isEmpty ? "Not specified" : project.clientName),
+                            ("Address", project.address.isEmpty ? "Not specified" : project.address),
+                            ("Industry", project.industry)
+                        ])
+                    }
+                    .padding()
+
+                    // Delivery information
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Delivery Details")
+                            .font(.headline)
+
+                        DetailGrid(items: [
+                            ("Material Type", materialType),
+                            ("Supplier", supplierName),
+                            ("PO Number", poNumber.isEmpty ? "Not specified" : poNumber),
+                            ("Delivery Date", deliveryDate.formatted(date: .long, time: .omitted)),
+                            ("Expected Quantity", expectedQuantity.isEmpty ? "Not specified" : expectedQuantity),
+                            ("Actual Quantity", actualQuantity.isEmpty ? "Not specified" : actualQuantity)
+                        ])
+                    }
+                    .padding()
+
+                    // Quantity comparison
+                    if !expectedQuantity.isEmpty && !actualQuantity.isEmpty,
+                       let expected = Int(expectedQuantity),
+                       let actual = Int(actualQuantity) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Quantity Verification")
+                                .font(.headline)
+
+                            HStack(spacing: 20) {
+                                VStack {
+                                    Text("\(expected)")
+                                        .font(.title)
+                                        .fontWeight(.bold)
+                                    Text("Expected")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding()
+                                .background(Color.gray.opacity(0.1))
+                                .cornerRadius(12)
+
+                                Image(systemName: expected == actual ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                    .font(.title2)
+                                    .foregroundColor(expected == actual ? .green : .orange)
+
+                                VStack {
+                                    Text("\(actual)")
+                                        .font(.title)
+                                        .fontWeight(.bold)
+                                    Text("Actual")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding()
+                                .background(Color.gray.opacity(0.1))
+                                .cornerRadius(12)
+                            }
+
+                            if expected != actual {
+                                HStack {
+                                    Image(systemName: "info.circle")
+                                        .foregroundColor(.orange)
+                                    Text("Discrepancy of \(abs(expected - actual)) units detected")
+                                        .font(.subheadline)
+                                        .foregroundColor(.orange)
+                                }
+                                .padding()
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.orange.opacity(0.1))
+                                .cornerRadius(8)
+                            }
+                        }
+                        .padding()
+                    }
+
+                    // Photos section
+                    if !selectedPhotos.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Delivery Documentation (\(selectedPhotos.count) photos)")
+                                .font(.headline)
+
+                            LazyVGrid(columns: [
+                                GridItem(.adaptive(minimum: 100))
+                            ], spacing: 12) {
+                                ForEach(0..<selectedPhotos.count, id: \.self) { index in
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .fill(Color.gray.opacity(0.2))
+                                        .aspectRatio(1, contentMode: .fit)
+                                        .overlay(
+                                            Image(systemName: "cube.box.fill")
+                                                .foregroundColor(.gray)
+                                        )
+                                }
+                            }
+                        }
+                        .padding()
+                    }
+
+                    // Notes
+                    if !notes.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Delivery Notes")
+                                .font(.headline)
+
+                            Text(notes)
+                                .font(.body)
+                                .foregroundColor(.secondary)
+                        }
+                        .padding()
+                    }
+
+                    // Signature section
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Confirmation")
+                            .font(.headline)
+
+                        VStack(spacing: 16) {
+                            HStack {
+                                VStack(alignment: .leading) {
+                                    Text("Receiver Signature")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                    Rectangle()
+                                        .stroke(Color.gray.opacity(0.3), lineWidth: 1)
+                                        .frame(height: 60)
+                                }
+
+                                VStack(alignment: .leading) {
+                                    Text("Date")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                    Rectangle()
+                                        .stroke(Color.gray.opacity(0.3), lineWidth: 1)
+                                        .frame(height: 60)
+                                }
+                                .frame(width: 120)
+                            }
+                        }
+                        .padding()
+                        .background(Color.gray.opacity(0.05))
+                        .cornerRadius(8)
+                    }
+                    .padding()
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") {
+                        dismiss()
+                    }
+                }
+
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button {
+                            // Export as PDF
+                        } label: {
+                            Label("Export as PDF", systemImage: "doc.fill")
+                        }
+
+                        Button {
+                            // Share report
+                        } label: {
+                            Label("Share", systemImage: "square.and.arrow.up")
+                        }
+
+                        Button {
+                            // Email to supplier
+                        } label: {
+                            Label("Email to Supplier", systemImage: "envelope")
+                        }
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Material Estimation Report
 struct MaterialEstimationView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Query private var projects: [Project]
+
+    @State private var selectedProject: Project?
+    @State private var selectedPhotos: Set<UUID> = []
+    @State private var materialCategory = "Roofing"
+    @State private var measurementUnit = "Square Feet"
+    @State private var estimatedArea: Double = 0
+    @State private var estimatedVolume: Double = 0
+    @State private var wasteFactor: Double = 10
+    @State private var additionalNotes = ""
+    @State private var showingPreview = false
+
+    let materialCategories = ["Roofing", "Siding", "Flooring", "Concrete", "Landscaping", "Other"]
+    let units = ["Square Feet", "Linear Feet", "Cubic Yards", "Units", "Tons"]
+
+    var relevantPhotos: [Photo] {
+        selectedProject?.photos.filter { !$0.tags.isEmpty || $0.aiAnalysisComplete } ?? []
+    }
+
     var body: some View {
-        Text("Material Estimation Report")
-            .navigationTitle("Material Estimation")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Header
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Material Estimation Report")
+                        .font(.title2)
+                        .fontWeight(.bold)
+
+                    Text("AI-assisted material quantity estimation from photos")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                }
+                .padding()
+
+                // Project selection
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Select Project")
+                        .font(.headline)
+                        .padding(.horizontal)
+
+                    Menu {
+                        ForEach(projects) { project in
+                            Button(project.name) {
+                                selectedProject = project
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            Text(selectedProject?.name ?? "Choose a project")
+                                .foregroundColor(selectedProject == nil ? .secondary : .primary)
+                            Spacer()
+                            Image(systemName: "chevron.down")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        .padding()
+                        .background(Color.gray.opacity(0.1))
+                        .cornerRadius(12)
+                        .padding(.horizontal)
+                    }
+                }
+
+                if let _ = selectedProject {
+                    // Material Category
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Material Category")
+                            .font(.headline)
+                            .padding(.horizontal)
+
+                        Picker("Material Category", selection: $materialCategory) {
+                            ForEach(materialCategories, id: \.self) { category in
+                                Text(category).tag(category)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal)
+                    }
+
+                    // Measurements
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Measurements")
+                            .font(.headline)
+                            .padding(.horizontal)
+
+                        VStack(spacing: 12) {
+                            // Unit selection
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Measurement Unit")
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                                Menu {
+                                    ForEach(units, id: \.self) { unit in
+                                        Button(unit) {
+                                            measurementUnit = unit
+                                        }
+                                    }
+                                } label: {
+                                    HStack {
+                                        Text(measurementUnit)
+                                        Spacer()
+                                        Image(systemName: "chevron.down")
+                                            .font(.caption)
+                                            .foregroundColor(.secondary)
+                                    }
+                                    .padding()
+                                    .background(Color.gray.opacity(0.1))
+                                    .cornerRadius(8)
+                                }
+                            }
+
+                            // Area
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Estimated Area/Length")
+                                    .font(.subheadline)
+                                    .foregroundColor(.secondary)
+                                HStack {
+                                    TextField("0.0", value: $estimatedArea, format: .number)
+                                        .keyboardType(.decimalPad)
+                                    Text(measurementUnit)
+                                        .foregroundColor(.secondary)
+                                }
+                                .padding()
+                                .background(Color.gray.opacity(0.1))
+                                .cornerRadius(8)
+                            }
+
+                            // Volume (if applicable)
+                            if measurementUnit == "Cubic Yards" {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("Estimated Volume")
+                                        .font(.subheadline)
+                                        .foregroundColor(.secondary)
+                                    HStack {
+                                        TextField("0.0", value: $estimatedVolume, format: .number)
+                                            .keyboardType(.decimalPad)
+                                        Text("cubic yards")
+                                            .foregroundColor(.secondary)
+                                    }
+                                    .padding()
+                                    .background(Color.gray.opacity(0.1))
+                                    .cornerRadius(8)
+                                }
+                            }
+
+                            // Waste factor
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text("Waste Factor")
+                                        .font(.subheadline)
+                                        .foregroundColor(.secondary)
+                                    Spacer()
+                                    Text("\(Int(wasteFactor))%")
+                                        .font(.subheadline)
+                                        .fontWeight(.medium)
+                                        .foregroundColor(.blue)
+                                }
+                                Slider(value: $wasteFactor, in: 0...30, step: 1)
+                                    .tint(.blue)
+                            }
+                        }
+                        .padding(.horizontal)
+                    }
+
+                    // Photo selection
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text("Reference Photos")
+                                .font(.headline)
+                            Spacer()
+                            Text("\(selectedPhotos.count) selected")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        .padding(.horizontal)
+
+                        if relevantPhotos.isEmpty {
+                            Text("No photos available for this project")
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                                .padding()
+                                .frame(maxWidth: .infinity)
+                                .background(Color.orange.opacity(0.1))
+                                .cornerRadius(12)
+                                .padding(.horizontal)
+                        } else {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 12) {
+                                    ForEach(relevantPhotos) { photo in
+                                        EstimationPhotoCard(
+                                            photo: photo,
+                                            isSelected: selectedPhotos.contains(photo.id),
+                                            onToggle: {
+                                                if selectedPhotos.contains(photo.id) {
+                                                    selectedPhotos.remove(photo.id)
+                                                } else {
+                                                    selectedPhotos.insert(photo.id)
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                                .padding(.horizontal)
+                            }
+                        }
+                    }
+
+                    // AI Estimation Summary
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Image(systemName: "brain")
+                                .foregroundColor(.orange)
+                            Text("AI Estimation Summary")
+                                .font(.headline)
+                        }
+                        .padding(.horizontal)
+
+                        VStack(spacing: 12) {
+                            EstimationRow(
+                                label: "Base Material",
+                                value: "\(Int(estimatedArea)) \(measurementUnit)"
+                            )
+                            EstimationRow(
+                                label: "Waste Allowance",
+                                value: "+\(Int(estimatedArea * wasteFactor / 100)) \(measurementUnit)"
+                            )
+                            Divider()
+                            EstimationRow(
+                                label: "Total Required",
+                                value: "\(Int(estimatedArea * (1 + wasteFactor / 100))) \(measurementUnit)",
+                                highlighted: true
+                            )
+                        }
+                        .padding()
+                        .background(Color.orange.opacity(0.1))
+                        .cornerRadius(12)
+                        .padding(.horizontal)
+                    }
+
+                    // Additional notes
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Additional Notes")
+                            .font(.headline)
+                            .padding(.horizontal)
+
+                        TextEditor(text: $additionalNotes)
+                            .frame(height: 100)
+                            .padding(8)
+                            .background(Color.gray.opacity(0.1))
+                            .cornerRadius(12)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12)
+                                    .stroke(Color.gray.opacity(0.2), lineWidth: 1)
+                            )
+                            .padding(.horizontal)
+                    }
+
+                    // Generate button
+                    Button {
+                        showingPreview = true
+                    } label: {
+                        HStack {
+                            Image(systemName: "doc.text.fill")
+                            Text("Preview Estimation Report")
+                        }
+                        .font(.headline)
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding()
+                        .background(Color.orange)
+                        .cornerRadius(12)
+                    }
+                    .padding()
+                    .disabled(estimatedArea == 0)
+                }
+            }
+        }
+        .navigationTitle("Material Estimation")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showingPreview) {
+            if let project = selectedProject {
+                MaterialEstimationPreviewView(
+                    project: project,
+                    materialCategory: materialCategory,
+                    measurementUnit: measurementUnit,
+                    estimatedArea: estimatedArea,
+                    estimatedVolume: estimatedVolume,
+                    wasteFactor: wasteFactor,
+                    selectedPhotos: Array(selectedPhotos),
+                    notes: additionalNotes
+                )
+            }
+        }
     }
 }
 
+struct EstimationPhotoCard: View {
+    let photo: Photo
+    let isSelected: Bool
+    let onToggle: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack(alignment: .topTrailing) {
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(Color.gray.opacity(0.2))
+                    .frame(width: 150, height: 150)
+                    .overlay(
+                        Image(systemName: "ruler")
+                            .font(.largeTitle)
+                            .foregroundColor(.gray)
+                    )
+
+                Button(action: onToggle) {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.title2)
+                        .foregroundColor(isSelected ? .orange : .white)
+                        .background(
+                            Circle()
+                                .fill(isSelected ? Color.white : Color.black.opacity(0.3))
+                                .frame(width: 30, height: 30)
+                        )
+                }
+                .padding(8)
+            }
+
+            Text(photo.captureDate, style: .date)
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .padding(.top, 4)
+        }
+    }
+}
+
+struct EstimationRow: View {
+    let label: String
+    let value: String
+    var highlighted: Bool = false
+
+    var body: some View {
+        HStack {
+            Text(label)
+                .font(highlighted ? .headline : .subheadline)
+                .foregroundColor(highlighted ? .primary : .secondary)
+            Spacer()
+            Text(value)
+                .font(highlighted ? .headline : .subheadline)
+                .fontWeight(highlighted ? .bold : .medium)
+                .foregroundColor(highlighted ? .orange : .primary)
+        }
+    }
+}
+
+struct MaterialEstimationPreviewView: View {
+    let project: Project
+    let materialCategory: String
+    let measurementUnit: String
+    let estimatedArea: Double
+    let estimatedVolume: Double
+    let wasteFactor: Double
+    let selectedPhotos: [UUID]
+    let notes: String
+
+    @Environment(\.dismiss) private var dismiss
+
+    var totalWithWaste: Double {
+        estimatedArea * (1 + wasteFactor / 100)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    // Report header
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Material Estimation Report")
+                            .font(.title)
+                            .fontWeight(.bold)
+
+                        Text("Generated: \(Date(), style: .date)")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    .padding()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.1))
+
+                    // Project information
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Project Details")
+                            .font(.headline)
+
+                        DetailGrid(items: [
+                            ("Project Name", project.name),
+                            ("Client", project.clientName.isEmpty ? "Not specified" : project.clientName),
+                            ("Address", project.address.isEmpty ? "Not specified" : project.address),
+                            ("Industry", project.industry)
+                        ])
+                    }
+                    .padding()
+
+                    // Material estimation
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Estimation Details")
+                            .font(.headline)
+
+                        DetailGrid(items: [
+                            ("Material Category", materialCategory),
+                            ("Measurement Unit", measurementUnit),
+                            ("Base Quantity", String(format: "%.2f %@", estimatedArea, measurementUnit)),
+                            ("Waste Factor", "\(Int(wasteFactor))%"),
+                            ("Total Required", String(format: "%.2f %@", totalWithWaste, measurementUnit))
+                        ])
+                    }
+                    .padding()
+
+                    // Visual breakdown
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Quantity Breakdown")
+                            .font(.headline)
+
+                        VStack(spacing: 16) {
+                            // Base material
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text("Base Material")
+                                        .font(.subheadline)
+                                    Spacer()
+                                    Text(String(format: "%.2f", estimatedArea))
+                                        .font(.title3)
+                                        .fontWeight(.bold)
+                                }
+                                ProgressView(value: estimatedArea, total: totalWithWaste)
+                                    .tint(.blue)
+                            }
+
+                            // Waste allowance
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text("Waste Allowance (\(Int(wasteFactor))%)")
+                                        .font(.subheadline)
+                                    Spacer()
+                                    Text(String(format: "%.2f", estimatedArea * wasteFactor / 100))
+                                        .font(.title3)
+                                        .fontWeight(.bold)
+                                }
+                                ProgressView(value: estimatedArea * wasteFactor / 100, total: totalWithWaste)
+                                    .tint(.orange)
+                            }
+
+                            Divider()
+
+                            // Total
+                            HStack {
+                                Text("Total Required")
+                                    .font(.headline)
+                                Spacer()
+                                VStack(alignment: .trailing) {
+                                    Text(String(format: "%.2f", totalWithWaste))
+                                        .font(.largeTitle)
+                                        .fontWeight(.bold)
+                                        .foregroundColor(.orange)
+                                    Text(measurementUnit)
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+                        }
+                        .padding()
+                        .background(Color.gray.opacity(0.05))
+                        .cornerRadius(12)
+                    }
+                    .padding()
+
+                    // Photos section
+                    if !selectedPhotos.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Reference Photos (\(selectedPhotos.count))")
+                                .font(.headline)
+
+                            LazyVGrid(columns: [
+                                GridItem(.adaptive(minimum: 100))
+                            ], spacing: 12) {
+                                ForEach(0..<selectedPhotos.count, id: \.self) { index in
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .fill(Color.gray.opacity(0.2))
+                                        .aspectRatio(1, contentMode: .fit)
+                                        .overlay(
+                                            Image(systemName: "ruler")
+                                                .foregroundColor(.gray)
+                                        )
+                                }
+                            }
+                        }
+                        .padding()
+                    }
+
+                    // Notes
+                    if !notes.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Additional Notes")
+                                .font(.headline)
+
+                            Text(notes)
+                                .font(.body)
+                                .foregroundColor(.secondary)
+                        }
+                        .padding()
+                    }
+
+                    // Disclaimer
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Image(systemName: "info.circle")
+                                .foregroundColor(.blue)
+                            Text("Estimation Disclaimer")
+                                .font(.headline)
+                        }
+                        Text("This estimate is based on AI analysis and photo measurements. Actual material requirements may vary based on site conditions, installation method, and other factors. Professional verification is recommended.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    .padding()
+                    .background(Color.blue.opacity(0.1))
+                    .cornerRadius(12)
+                    .padding()
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") {
+                        dismiss()
+                    }
+                }
+
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button {
+                            // Export as PDF
+                        } label: {
+                            Label("Export as PDF", systemImage: "doc.fill")
+                        }
+
+                        Button {
+                            // Share report
+                        } label: {
+                            Label("Share", systemImage: "square.and.arrow.up")
+                        }
+
+                        Button {
+                            // Create order
+                        } label: {
+                            Label("Create Material Order", systemImage: "cart")
+                        }
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Project Summary Report
 struct ProjectSummaryView: View {
+    @Environment(\.modelContext) private var modelContext
+    @Query private var projects: [Project]
+
+    @State private var selectedProject: Project?
+    @State private var selectedDateRange: DateRange = .lastMonth
+    @State private var includePhotos = true
+    @State private var includeChecklists = true
+    @State private var includeFinancials = true
+    @State private var showingPreview = false
+
     var body: some View {
-        Text("Project Summary Report")
-            .navigationTitle("Project Summary")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Header
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Project Summary Report")
+                        .font(.title2)
+                        .fontWeight(.bold)
+
+                    Text("Comprehensive overview of project progress and metrics")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                }
+                .padding()
+
+                // Project selection
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Select Project")
+                        .font(.headline)
+                        .padding(.horizontal)
+
+                    Menu {
+                        ForEach(projects) { project in
+                            Button(project.name) {
+                                selectedProject = project
+                            }
+                        }
+                    } label: {
+                        HStack {
+                            Text(selectedProject?.name ?? "Choose a project")
+                                .foregroundColor(selectedProject == nil ? .secondary : .primary)
+                            Spacer()
+                            Image(systemName: "chevron.down")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        .padding()
+                        .background(Color.gray.opacity(0.1))
+                        .cornerRadius(12)
+                        .padding(.horizontal)
+                    }
+                }
+
+                if let project = selectedProject {
+                    // Date range
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Report Period")
+                            .font(.headline)
+                            .padding(.horizontal)
+
+                        Picker("Date Range", selection: $selectedDateRange) {
+                            ForEach(DateRange.allCases, id: \.self) { range in
+                                Text(range.rawValue).tag(range)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal)
+                    }
+
+                    // Quick metrics
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Quick Metrics")
+                            .font(.headline)
+                            .padding(.horizontal)
+
+                        LazyVGrid(columns: [
+                            GridItem(.flexible()),
+                            GridItem(.flexible())
+                        ], spacing: 12) {
+                            MetricCard(
+                                title: "Progress",
+                                value: "\(Int(project.progressPercentage))%",
+                                icon: "chart.line.uptrend.xyaxis",
+                                color: .blue
+                            )
+
+                            MetricCard(
+                                title: "Photos",
+                                value: "\(project.photos.count)",
+                                icon: "photo.stack",
+                                color: .green
+                            )
+
+                            MetricCard(
+                                title: "Checklists",
+                                value: "\(project.checklists.count)",
+                                icon: "checklist",
+                                color: .orange
+                            )
+
+                            MetricCard(
+                                title: "Status",
+                                value: project.status.rawValue,
+                                icon: project.status.icon,
+                                color: statusColor(for: project.status)
+                            )
+                        }
+                        .padding(.horizontal)
+                    }
+
+                    // Include options
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Include in Report")
+                            .font(.headline)
+                            .padding(.horizontal)
+
+                        VStack(spacing: 12) {
+                            Toggle(isOn: $includePhotos) {
+                                HStack {
+                                    Image(systemName: "photo.stack")
+                                        .foregroundColor(.green)
+                                    Text("Photo Gallery")
+                                }
+                            }
+
+                            Toggle(isOn: $includeChecklists) {
+                                HStack {
+                                    Image(systemName: "checklist")
+                                        .foregroundColor(.orange)
+                                    Text("Checklist Progress")
+                                }
+                            }
+
+                            Toggle(isOn: $includeFinancials) {
+                                HStack {
+                                    Image(systemName: "dollarsign.circle")
+                                        .foregroundColor(.blue)
+                                    Text("Financial Summary")
+                                }
+                            }
+                        }
+                        .padding()
+                        .background(Color.gray.opacity(0.05))
+                        .cornerRadius(12)
+                        .padding(.horizontal)
+                    }
+
+                    // Preview sections
+                    if includeChecklists && !project.checklists.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Checklist Overview")
+                                .font(.headline)
+                                .padding(.horizontal)
+
+                            ForEach(project.checklists.prefix(3)) { checklist in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(checklist.title)
+                                            .font(.subheadline)
+                                            .fontWeight(.medium)
+                                        Text("\(checklist.completedItems) of \(checklist.totalItems) items")
+                                            .font(.caption)
+                                            .foregroundColor(.secondary)
+                                    }
+                                    Spacer()
+                                    CircularProgressView(
+                                        progress: checklist.progressPercentage / 100,
+                                        color: .orange
+                                    )
+                                    .frame(width: 40, height: 40)
+                                }
+                                .padding()
+                                .background(Color.gray.opacity(0.05))
+                                .cornerRadius(8)
+                            }
+                            .padding(.horizontal)
+                        }
+                    }
+
+                    // Generate button
+                    Button {
+                        showingPreview = true
+                    } label: {
+                        HStack {
+                            Image(systemName: "doc.text.fill")
+                            Text("Preview Summary Report")
+                        }
+                        .font(.headline)
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding()
+                        .background(Color.purple)
+                        .cornerRadius(12)
+                    }
+                    .padding()
+                }
+            }
+        }
+        .navigationTitle("Project Summary")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showingPreview) {
+            if let project = selectedProject {
+                ProjectSummaryPreviewView(
+                    project: project,
+                    dateRange: selectedDateRange,
+                    includePhotos: includePhotos,
+                    includeChecklists: includeChecklists,
+                    includeFinancials: includeFinancials
+                )
+            }
+        }
+    }
+
+    func statusColor(for status: ProjectStatus) -> Color {
+        switch status {
+        case .active: return .green
+        case .onHold: return .orange
+        case .completed: return .blue
+        case .archived: return .gray
+        }
     }
 }
 
-struct RoofingInspectionReportView: View {
+enum DateRange: String, CaseIterable {
+    case lastWeek = "Last Week"
+    case lastMonth = "Last Month"
+    case lastQuarter = "Last Quarter"
+    case allTime = "All Time"
+}
+
+struct MetricCard: View {
+    let title: String
+    let value: String
+    let icon: String
+    let color: Color
+
     var body: some View {
-        Text("Roofing Inspection Report")
-            .navigationTitle("Roofing Inspection")
+        VStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.title2)
+                .foregroundColor(color)
+
+            Text(value)
+                .font(.title3)
+                .fontWeight(.bold)
+
+            Text(title)
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding()
+        .background(color.opacity(0.1))
+        .cornerRadius(12)
     }
 }
 
-struct HVACMaintenanceReportView: View {
+struct CircularProgressView: View {
+    let progress: Double
+    let color: Color
+
     var body: some View {
-        Text("HVAC Maintenance Report")
-            .navigationTitle("HVAC Maintenance")
+        ZStack {
+            Circle()
+                .stroke(color.opacity(0.2), lineWidth: 4)
+
+            Circle()
+                .trim(from: 0, to: progress)
+                .stroke(color, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+
+            Text("\(Int(progress * 100))%")
+                .font(.caption2)
+                .fontWeight(.bold)
+        }
     }
 }
 
-struct SolarInstallationReportView: View {
+struct ProjectSummaryPreviewView: View {
+    let project: Project
+    let dateRange: DateRange
+    let includePhotos: Bool
+    let includeChecklists: Bool
+    let includeFinancials: Bool
+
+    @Environment(\.dismiss) private var dismiss
+
     var body: some View {
-        Text("Solar Installation Report")
-            .navigationTitle("Solar Installation")
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    // Report header
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Project Summary Report")
+                            .font(.title)
+                            .fontWeight(.bold)
+
+                        HStack {
+                            Text("Generated: \(Date(), style: .date)")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            Spacer()
+                            HStack {
+                                Circle()
+                                    .fill(statusColor(for: project.status))
+                                    .frame(width: 8, height: 8)
+                                Text(project.status.rawValue)
+                                    .font(.caption)
+                                    .fontWeight(.medium)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(statusColor(for: project.status).opacity(0.2))
+                            .cornerRadius(12)
+                        }
+
+                        Text("Period: \(dateRange.rawValue)")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    .padding()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.purple.opacity(0.1))
+
+                    // Project information
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Project Details")
+                            .font(.headline)
+
+                        DetailGrid(items: [
+                            ("Project Name", project.name),
+                            ("Client", project.clientName.isEmpty ? "Not specified" : project.clientName),
+                            ("Address", project.address.isEmpty ? "Not specified" : project.address),
+                            ("Industry", project.industry),
+                            ("Created Date", project.createdDate.formatted(date: .long, time: .omitted)),
+                            ("Overall Progress", "\(Int(project.progressPercentage))%")
+                        ])
+                    }
+                    .padding()
+
+                    // Progress overview
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Progress Overview")
+                            .font(.headline)
+
+                        VStack(spacing: 16) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text("Overall Completion")
+                                        .font(.subheadline)
+                                    Spacer()
+                                    Text("\(Int(project.progressPercentage))%")
+                                        .font(.title2)
+                                        .fontWeight(.bold)
+                                        .foregroundColor(.purple)
+                                }
+                                ProgressView(value: project.progressPercentage, total: 100)
+                                    .tint(.purple)
+                            }
+
+                            LazyVGrid(columns: [
+                                GridItem(.flexible()),
+                                GridItem(.flexible()),
+                                GridItem(.flexible())
+                            ], spacing: 12) {
+                                StatBox(title: "Photos", value: "\(project.photos.count)", color: .green)
+                                StatBox(title: "Checklists", value: "\(project.checklists.count)", color: .orange)
+                                StatBox(title: "Total Tasks", value: "\(project.checklists.reduce(0) { $0 + $1.totalItems })", color: .blue)
+                            }
+                        }
+                        .padding()
+                        .background(Color.gray.opacity(0.05))
+                        .cornerRadius(12)
+                    }
+                    .padding()
+
+                    // Checklists section
+                    if includeChecklists && !project.checklists.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Checklist Status")
+                                .font(.headline)
+
+                            ForEach(project.checklists) { checklist in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack {
+                                        Text(checklist.title)
+                                            .font(.subheadline)
+                                            .fontWeight(.medium)
+                                        Spacer()
+                                        Text("\(Int(checklist.progressPercentage))%")
+                                            .font(.subheadline)
+                                            .fontWeight(.bold)
+                                            .foregroundColor(.orange)
+                                    }
+
+                                    ProgressView(value: checklist.progressPercentage, total: 100)
+                                        .tint(.orange)
+
+                                    HStack {
+                                        Text("\(checklist.completedItems) of \(checklist.totalItems) tasks completed")
+                                            .font(.caption)
+                                            .foregroundColor(.secondary)
+                                        Spacer()
+                                        if checklist.isArchived {
+                                            Text("Archived")
+                                                .font(.caption)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(Color.gray.opacity(0.2))
+                                                .cornerRadius(4)
+                                        }
+                                    }
+                                }
+                                .padding()
+                                .background(Color.orange.opacity(0.05))
+                                .cornerRadius(8)
+                            }
+                        }
+                        .padding()
+                    }
+
+                    // Photos section
+                    if includePhotos && !project.photos.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Photo Documentation (\(project.photos.count) photos)")
+                                .font(.headline)
+
+                            LazyVGrid(columns: [
+                                GridItem(.adaptive(minimum: 100))
+                            ], spacing: 12) {
+                                ForEach(project.photos.prefix(12)) { photo in
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .fill(Color.gray.opacity(0.2))
+                                        .aspectRatio(1, contentMode: .fit)
+                                        .overlay(
+                                            VStack {
+                                                Image(systemName: photo.damageDetected ? "exclamationmark.triangle" : "photo")
+                                                    .foregroundColor(photo.damageDetected ? .red : .gray)
+                                                if photo.aiAnalysisComplete {
+                                                    Image(systemName: "brain")
+                                                        .font(.caption)
+                                                        .foregroundColor(.blue)
+                                                }
+                                            }
+                                        )
+                                }
+                            }
+
+                            if project.photos.count > 12 {
+                                Text("+ \(project.photos.count - 12) more photos")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                    .padding(.top, 4)
+                            }
+                        }
+                        .padding()
+                    }
+
+                    // Financial section
+                    if includeFinancials {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Financial Summary")
+                                .font(.headline)
+
+                            VStack(spacing: 12) {
+                                HStack {
+                                    Text("Estimated Value")
+                                        .font(.subheadline)
+                                        .foregroundColor(.secondary)
+                                    Spacer()
+                                    Text("$\(Int(project.estimatedValue))")
+                                        .font(.title3)
+                                        .fontWeight(.bold)
+                                        .foregroundColor(.green)
+                                }
+
+                                HStack {
+                                    Text("Project Duration")
+                                        .font(.subheadline)
+                                        .foregroundColor(.secondary)
+                                    Spacer()
+                                    Text("\(Calendar.current.dateComponents([.day], from: project.createdDate, to: Date()).day ?? 0) days")
+                                        .font(.subheadline)
+                                        .fontWeight(.medium)
+                                }
+                            }
+                            .padding()
+                            .background(Color.green.opacity(0.1))
+                            .cornerRadius(12)
+                        }
+                        .padding()
+                    }
+
+                    // Summary notes
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Project Description")
+                            .font(.headline)
+
+                        Text(project.descriptionText.isEmpty ? "No description provided" : project.descriptionText)
+                            .font(.body)
+                            .foregroundColor(.secondary)
+                    }
+                    .padding()
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") {
+                        dismiss()
+                    }
+                }
+
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button {
+                            // Export as PDF
+                        } label: {
+                            Label("Export as PDF", systemImage: "doc.fill")
+                        }
+
+                        Button {
+                            // Share report
+                        } label: {
+                            Label("Share", systemImage: "square.and.arrow.up")
+                        }
+
+                        Button {
+                            // Email to client
+                        } label: {
+                            Label("Email to Client", systemImage: "envelope")
+                        }
+
+                        Button {
+                            // Print report
+                        } label: {
+                            Label("Print", systemImage: "printer")
+                        }
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                }
+            }
+        }
+    }
+
+    func statusColor(for status: ProjectStatus) -> Color {
+        switch status {
+        case .active: return .green
+        case .onHold: return .orange
+        case .completed: return .blue
+        case .archived: return .gray
+        }
     }
 }
+
+struct StatBox: View {
+    let title: String
+    let value: String
+    let color: Color
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Text(value)
+                .font(.title3)
+                .fontWeight(.bold)
+                .foregroundColor(color)
+            Text(title)
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding()
+        .background(color.opacity(0.1))
+        .cornerRadius(8)
+    }
+}
+
+// Industry-specific report views are defined in IndustrySpecificReports.swift
 
 #Preview {
     NavigationStack {

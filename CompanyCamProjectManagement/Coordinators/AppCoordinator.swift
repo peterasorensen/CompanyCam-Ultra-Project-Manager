@@ -28,8 +28,7 @@ class AppCoordinator: ObservableObject {
 
         // Initialize services
         self.syncService = SyncService(
-            baseURL: AppConfiguration.backendBaseURL,
-            apiKey: AppConfiguration.backendAPIKey
+            baseURL: AppConfiguration.backendBaseURL
         )
 
         self.nlpService = NLPService(
@@ -58,9 +57,10 @@ class AppCoordinator: ObservableObject {
         )
 
         // Setup real-time sync if enabled
-        if AppConfiguration.enableRealTimeSync {
-            syncService.connectWebSocket()
-        }
+        // Note: WebSocket endpoint not configured yet, will enable later
+        // if AppConfiguration.enableRealTimeSync {
+        //     syncService.connectWebSocket()
+        // }
 
         // Validate configuration
         validateConfiguration()
@@ -85,6 +85,7 @@ class AppCoordinator: ObservableObject {
         }
     }
 
+    @MainActor
     private func initializeDefaultTemplates() async {
         // Check if templates already exist
         let descriptor = FetchDescriptor<ChecklistTemplate>(

@@ -16,6 +16,8 @@ struct ProjectsListView: View {
     @State private var selectedStatus: ProjectStatus?
     @State private var showingCreateProject = false
     @State private var sortOrder: SortOrder = .dateDescending
+    @State private var isLoadingFromAPI = false
+    @State private var apiLoadError: String?
 
     var filteredProjects: [Project] {
         let searchFiltered = searchText.isEmpty ? projects : projects.filter {
@@ -136,8 +138,14 @@ struct ProjectsListView: View {
                 // Filter controls
                 filterControls
 
+                // Loading indicator
+                if isLoadingFromAPI {
+                    ProgressView("Loading projects...")
+                        .padding()
+                }
+
                 // Projects list
-                if filteredProjects.isEmpty {
+                if filteredProjects.isEmpty && !isLoadingFromAPI {
                     ContentUnavailableView {
                         Label("No Projects", systemImage: "folder.fill.badge.questionmark")
                     } description: {
@@ -186,6 +194,44 @@ struct ProjectsListView: View {
             }
             .sheet(isPresented: $showingCreateProject) {
                 CreateProjectView()
+            }
+            .task {
+                await loadProjectsFromAPI()
+            }
+            .refreshable {
+                await loadProjectsFromAPI()
+            }
+        }
+    }
+
+    private func loadProjectsFromAPI() async {
+        guard !isLoadingFromAPI else { return }
+
+        // Only load if user is authenticated
+        guard AuthenticationService.shared.isAuthenticated else {
+            print("Skipping API load - user not authenticated")
+            return
+        }
+
+        isLoadingFromAPI = true
+        apiLoadError = nil
+
+        do {
+            let apiProjects = try await ProjectService.shared.listProjects()
+
+            // Sync API projects with local SwiftData
+            await MainActor.run {
+                // For now, we'll keep local projects as source of truth
+                // In a full implementation, you'd sync the API projects to local storage
+                print("Loaded \(apiProjects.count) projects from API")
+                isLoadingFromAPI = false
+            }
+        } catch {
+            await MainActor.run {
+                print("Error loading projects from API: \(error)")
+                apiLoadError = error.localizedDescription
+                isLoadingFromAPI = false
+                // Continue showing local projects if API fails
             }
         }
     }

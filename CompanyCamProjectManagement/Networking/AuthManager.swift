@@ -19,9 +19,9 @@ actor AuthManager {
     private var refreshToken: String?
     private var tokenExpirationDate: Date?
 
-    private let keychainService = "com.companycam.projectmanagement"
-    private let accessTokenKey = "access_token"
-    private let refreshTokenKey = "refresh_token"
+    private let keychainService = "com.companycam.auth"
+    private let accessTokenKey = "accessToken"
+    private let refreshTokenKey = "refreshToken"
     private let expirationDateKey = "token_expiration"
 
     // MARK: - Initialization
@@ -122,7 +122,7 @@ actor AuthManager {
         let request = RefreshTokenRequest(refreshToken: refreshToken)
 
         // Make refresh token request (this avoids circular dependency)
-        let url = URL(string: "https://api.companycam.com/v1/auth/refresh")!
+        let url = URL(string: "https://p9j1rtwfbe.execute-api.us-east-1.amazonaws.com/prod/auth/refresh")!
         var urlRequest = URLRequest(url: url)
         urlRequest.httpMethod = "POST"
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")

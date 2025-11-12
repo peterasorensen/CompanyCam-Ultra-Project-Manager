@@ -14,14 +14,14 @@ struct APIProject: Codable, Identifiable {
     let name: String
     let description: String?
     let industry: String
-    let address: Address?
+    let address: String?
     let status: APIProjectStatus
     let createdAt: Date
     let updatedAt: Date
-    let createdBy: String
-    let photoCount: Int
-    let checklistCount: Int
-    let completionPercentage: Double
+    let createdBy: String?
+    let photoCount: Int?
+    let checklistCount: Int?
+    let completionPercentage: Double?
 }
 
 struct Address: Codable {
@@ -45,14 +45,14 @@ struct CreateProjectRequest: Codable {
     let name: String
     let description: String?
     let industry: String
-    let address: Address?
+    let address: String?
 }
 
 struct UpdateProjectRequest: Codable {
     let name: String?
     let description: String?
     let status: APIProjectStatus?
-    let address: Address?
+    let address: String?
 }
 
 // MARK: - Photo Models
