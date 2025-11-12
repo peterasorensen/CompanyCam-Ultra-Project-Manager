@@ -1,0 +1,1 @@
+"""Photo Processor Worker"""

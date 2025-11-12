@@ -1,0 +1,150 @@
+service: companycam-backend
+
+frameworkVersion: '3'
+
+provider:
+  name: aws
+  runtime: nodejs18.x
+  stage: ${opt:stage, 'dev'}
+  region: ${opt:region, 'us-east-1'}
+  memorySize: 512
+  timeout: 30
+  environment:
+    DB_HOST: ${env:DB_HOST}
+    DB_PORT: ${env:DB_PORT}
+    DB_NAME: ${env:DB_NAME}
+    DB_USER: ${env:DB_USER}
+    DB_PASSWORD: ${env:DB_PASSWORD}
+    DB_SSL: ${env:DB_SSL}
+    JWT_SECRET: ${env:JWT_SECRET}
+    JWT_ACCESS_EXPIRY: ${env:JWT_ACCESS_EXPIRY}
+    JWT_REFRESH_EXPIRY: ${env:JWT_REFRESH_EXPIRY}
+    S3_BUCKET: ${env:S3_BUCKET}
+    S3_PRESIGNED_EXPIRY: ${env:S3_PRESIGNED_EXPIRY}
+    AWS_REGION: ${env:AWS_REGION}
+  iam:
+    role:
+      statements:
+        - Effect: Allow
+          Action:
+            - s3:PutObject
+            - s3:GetObject
+            - s3:DeleteObject
+          Resource: "arn:aws:s3:::${env:S3_BUCKET}/*"
+
+functions:
+  # Auth Functions
+  auth-login:
+    handler: dist/functions/auth/login.handler
+    events:
+      - http:
+          path: /auth/login
+          method: post
+          cors: true
+
+  auth-register:
+    handler: dist/functions/auth/register.handler
+    events:
+      - http:
+          path: /auth/register
+          method: post
+          cors: true
+
+  auth-refresh:
+    handler: dist/functions/auth/refresh.handler
+    events:
+      - http:
+          path: /auth/refresh
+          method: post
+          cors: true
+
+  # Project Functions
+  projects-create:
+    handler: dist/functions/projects/create.handler
+    events:
+      - http:
+          path: /projects
+          method: post
+          cors: true
+
+  projects-list:
+    handler: dist/functions/projects/list.handler
+    events:
+      - http:
+          path: /projects
+          method: get
+          cors: true
+
+  projects-get:
+    handler: dist/functions/projects/get.handler
+    events:
+      - http:
+          path: /projects/{id}
+          method: get
+          cors: true
+
+  projects-update:
+    handler: dist/functions/projects/update.handler
+    events:
+      - http:
+          path: /projects/{id}
+          method: put
+          cors: true
+
+  projects-delete:
+    handler: dist/functions/projects/delete.handler
+    events:
+      - http:
+          path: /projects/{id}
+          method: delete
+          cors: true
+
+  # Photo Functions
+  photos-upload:
+    handler: dist/functions/photos/upload.handler
+    events:
+      - http:
+          path: /photos/upload
+          method: post
+          cors: true
+
+  photos-list:
+    handler: dist/functions/photos/list.handler
+    events:
+      - http:
+          path: /photos
+          method: get
+          cors: true
+
+  photos-get:
+    handler: dist/functions/photos/get.handler
+    events:
+      - http:
+          path: /photos/{id}
+          method: get
+          cors: true
+
+  # Checklist Functions
+  checklists-create:
+    handler: dist/functions/checklists/create.handler
+    events:
+      - http:
+          path: /checklists
+          method: post
+          cors: true
+
+  checklists-update:
+    handler: dist/functions/checklists/update.handler
+    events:
+      - http:
+          path: /checklists/{id}
+          method: put
+          cors: true
+
+plugins:
+  - serverless-offline
+  - serverless-plugin-typescript
+
+custom:
+  serverless-offline:
+    httpPort: 3000

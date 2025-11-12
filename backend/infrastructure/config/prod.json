@@ -1,0 +1,56 @@
+{
+  "environment": "prod",
+  "region": "us-east-1",
+  "account": "ACCOUNT_ID",
+  "tags": {
+    "Environment": "prod",
+    "Project": "CompanyCam",
+    "ManagedBy": "CDK",
+    "CostCenter": "Engineering"
+  },
+  "vpc": {
+    "cidr": "10.1.0.0/16",
+    "maxAzs": 3,
+    "natGateways": 3
+  },
+  "database": {
+    "instanceType": "r6g.xlarge",
+    "multiAz": true,
+    "backupRetention": 30,
+    "deletionProtection": true,
+    "allocatedStorage": 100,
+    "maxAllocatedStorage": 1000,
+    "databaseName": "companycam_prod"
+  },
+  "cache": {
+    "nodeType": "cache.r6g.large",
+    "numCacheNodes": 2
+  },
+  "lambda": {
+    "memorySize": 1024,
+    "timeout": 60,
+    "reservedConcurrentExecutions": 100
+  },
+  "apiGateway": {
+    "throttleRateLimit": 10000,
+    "throttleBurstLimit": 20000
+  },
+  "storage": {
+    "photosLifecycleTransitionDays": 180,
+    "videosLifecycleTransitionDays": 180,
+    "reportsLifecycleTransitionDays": 365,
+    "backupLifecycleTransitionDays": 90,
+    "backupExpirationDays": 365
+  },
+  "monitoring": {
+    "alarmEmail": "prod-alerts@companycam.com",
+    "errorRateThreshold": 1,
+    "latencyThreshold": 500
+  },
+  "cdn": {
+    "priceClass": "PriceClass_All",
+    "minTtl": 0,
+    "defaultTtl": 86400,
+    "maxTtl": 31536000
+  }
+}

@@ -1,0 +1,309 @@
+//
+//  APIClient.swift
+//  CompanyCamProjectManagement
+//
+//  Main API client for handling all network requests
+//
+
+import Foundation
+
+/// Main API client for handling all network requests with async/await
+actor APIClient {
+
+    // MARK: - Properties
+
+    static let shared = APIClient()
+
+    private let baseURL: URL
+    private let session: URLSession
+    private let authManager: AuthManager
+    private let retryPolicy: RetryPolicy
+
+    // MARK: - Configuration
+
+    struct Configuration {
+        let baseURL: String
+        let timeout: TimeInterval
+        let maxRetries: Int
+
+        static let production = Configuration(
+            baseURL: "https://api.companycam.com/v1",
+            timeout: 30,
+            maxRetries: 3
+        )
+
+        static let staging = Configuration(
+            baseURL: "https://staging-api.companycam.com/v1",
+            timeout: 30,
+            maxRetries: 3
+        )
+    }
+
+    // MARK: - Initialization
+
+    private init(config: Configuration = .production) {
+        guard let url = URL(string: config.baseURL) else {
+            fatalError("Invalid base URL: \(config.baseURL)")
+        }
+
+        self.baseURL = url
+        self.authManager = AuthManager.shared
+        self.retryPolicy = RetryPolicy(maxRetries: config.maxRetries)
+
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = config.timeout
+        configuration.timeoutIntervalForResource = config.timeout * 2
+        configuration.waitsForConnectivity = true
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+
+        self.session = URLSession(configuration: configuration)
+    }
+
+    // MARK: - Request Methods
+
+    /// Perform a generic API request with automatic retry and error handling
+    func request<T: Decodable>(
+        _ endpoint: APIEndpoint,
+        method: HTTPMethod = .get,
+        body: Encodable? = nil,
+        headers: [String: String] = [:]
+    ) async throws -> T {
+        var lastError: Error?
+
+        for attempt in 0..<retryPolicy.maxRetries {
+            do {
+                let request = try await buildRequest(
+                    endpoint: endpoint,
+                    method: method,
+                    body: body,
+                    headers: headers
+                )
+
+                let (data, response) = try await session.data(for: request)
+
+                guard let httpResponse = response as? HTTPURLResponse else {
+                    throw APIError.invalidResponse
+                }
+
+                // Handle response status codes
+                try handleResponseStatus(httpResponse)
+
+                // Decode response
+                let decoder = JSONDecoder()
+                decoder.keyDecodingStrategy = .convertFromSnakeCase
+                decoder.dateDecodingStrategy = .iso8601
+
+                return try decoder.decode(T.self, from: data)
+
+            } catch {
+                lastError = error
+
+                // Check if we should retry
+                if !retryPolicy.shouldRetry(error: error, attempt: attempt) {
+                    throw error
+                }
+
+                // Wait before retry with exponential backoff
+                let delay = retryPolicy.delayForAttempt(attempt)
+                try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            }
+        }
+
+        throw lastError ?? APIError.unknown
+    }
+
+    /// Upload data (used for photos/videos)
+    func upload(
+        _ endpoint: APIEndpoint,
+        data: Data,
+        mimeType: String,
+        fileName: String,
+        additionalFields: [String: String] = [:]
+    ) async throws -> UploadResponse {
+        let request = try await buildMultipartRequest(
+            endpoint: endpoint,
+            data: data,
+            mimeType: mimeType,
+            fileName: fileName,
+            additionalFields: additionalFields
+        )
+
+        let (responseData, response) = try await session.data(for: request)
+
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw APIError.invalidResponse
+        }
+
+        try handleResponseStatus(httpResponse)
+
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+
+        return try decoder.decode(UploadResponse.self, from: responseData)
+    }
+
+    // MARK: - Request Building
+
+    private func buildRequest(
+        endpoint: APIEndpoint,
+        method: HTTPMethod,
+        body: Encodable?,
+        headers: [String: String]
+    ) async throws -> URLRequest {
+        let url = baseURL.appendingPathComponent(endpoint.path)
+        var urlComponents = URLComponents(url: url, resolvingAgainstBaseURL: false)
+
+        // Add query parameters for GET requests
+        if method == .get, let parameters = endpoint.parameters {
+            urlComponents?.queryItems = parameters.map {
+                URLQueryItem(name: $0.key, value: "\($0.value)")
+            }
+        }
+
+        guard let finalURL = urlComponents?.url else {
+            throw APIError.invalidURL
+        }
+
+        var request = URLRequest(url: finalURL)
+        request.httpMethod = method.rawValue
+
+        // Add default headers
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("iOS", forHTTPHeaderField: "X-Platform")
+        request.setValue(Bundle.main.appVersion, forHTTPHeaderField: "X-App-Version")
+
+        // Add custom headers
+        headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
+
+        // Add authentication
+        if let token = await authManager.getAccessToken() {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+
+        // Add body for non-GET requests
+        if method != .get, let body = body {
+            let encoder = JSONEncoder()
+            encoder.keyEncodingStrategy = .convertToSnakeCase
+            encoder.dateEncodingStrategy = .iso8601
+            request.httpBody = try encoder.encode(body)
+        }
+
+        return request
+    }
+
+    private func buildMultipartRequest(
+        endpoint: APIEndpoint,
+        data: Data,
+        mimeType: String,
+        fileName: String,
+        additionalFields: [String: String]
+    ) async throws -> URLRequest {
+        let url = baseURL.appendingPathComponent(endpoint.path)
+        var request = URLRequest(url: url)
+        request.httpMethod = HTTPMethod.post.rawValue
+
+        let boundary = "Boundary-\(UUID().uuidString)"
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+
+        // Add authentication
+        if let token = await authManager.getAccessToken() {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+
+        // Build multipart body
+        var body = Data()
+
+        // Add additional fields
+        for (key, value) in additionalFields {
+            body.append("--\(boundary)\r\n".data(using: .utf8)!)
+            body.append("Content-Disposition: form-data; name=\"\(key)\"\r\n\r\n".data(using: .utf8)!)
+            body.append("\(value)\r\n".data(using: .utf8)!)
+        }
+
+        // Add file data
+        body.append("--\(boundary)\r\n".data(using: .utf8)!)
+        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(fileName)\"\r\n".data(using: .utf8)!)
+        body.append("Content-Type: \(mimeType)\r\n\r\n".data(using: .utf8)!)
+        body.append(data)
+        body.append("\r\n".data(using: .utf8)!)
+        body.append("--\(boundary)--\r\n".data(using: .utf8)!)
+
+        request.httpBody = body
+
+        return request
+    }
+
+    // MARK: - Response Handling
+
+    private func handleResponseStatus(_ response: HTTPURLResponse) throws {
+        switch response.statusCode {
+        case 200...299:
+            return
+        case 401:
+            throw APIError.unauthorized
+        case 403:
+            throw APIError.forbidden
+        case 404:
+            throw APIError.notFound
+        case 429:
+            throw APIError.rateLimited
+        case 500...599:
+            throw APIError.serverError(response.statusCode)
+        default:
+            throw APIError.httpError(response.statusCode)
+        }
+    }
+}
+
+// MARK: - Supporting Types
+
+enum HTTPMethod: String {
+    case get = "GET"
+    case post = "POST"
+    case put = "PUT"
+    case patch = "PATCH"
+    case delete = "DELETE"
+}
+
+struct RetryPolicy {
+    let maxRetries: Int
+    let retryableStatusCodes: Set<Int> = [408, 429, 500, 502, 503, 504]
+
+    func shouldRetry(error: Error, attempt: Int) -> Bool {
+        guard attempt < maxRetries else { return false }
+
+        if let apiError = error as? APIError {
+            switch apiError {
+            case .rateLimited, .serverError, .networkError:
+                return true
+            default:
+                return false
+            }
+        }
+
+        if let urlError = error as? URLError {
+            switch urlError.code {
+            case .timedOut, .networkConnectionLost, .notConnectedToInternet:
+                return true
+            default:
+                return false
+            }
+        }
+
+        return false
+    }
+
+    func delayForAttempt(_ attempt: Int) -> TimeInterval {
+        // Exponential backoff: 1s, 2s, 4s, 8s...
+        return pow(2.0, Double(attempt))
+    }
+}
+
+// MARK: - Extensions
+
+extension Bundle {
+    var appVersion: String {
+        infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+    }
+}

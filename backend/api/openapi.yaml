@@ -1,0 +1,1816 @@
+openapi: 3.0.3
+info:
+  title: CompanyCam Project Management API
+  version: 1.0.0
+  description: |
+    CompanyCam Project Management API for intelligent content detection, checklist management,
+    and real-time collaboration features.
+  contact:
+    name: CompanyCam API Support
+    email: api-support@companycam.com
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: https://api.companycam.example.com/v1
+    description: Production API
+  - url: https://api-staging.companycam.example.com/v1
+    description: Staging API
+  - url: http://localhost:3000/v1
+    description: Local Development
+
+tags:
+  - name: Authentication
+    description: User authentication and authorization
+  - name: Projects
+    description: Project management operations
+  - name: Checklists
+    description: Checklist and task management
+  - name: Photos
+    description: Photo upload and content detection
+  - name: Videos
+    description: Video upload and analysis
+  - name: AI Analysis
+    description: AI-powered content detection and analysis
+  - name: Users
+    description: User management
+  - name: Teams
+    description: Team and organization management
+  - name: Materials
+    description: Material tracking and verification
+  - name: Reports
+    description: Report generation and export
+
+security:
+  - BearerAuth: []
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT token for authentication
+
+  schemas:
+    Error:
+      type: object
+      required:
+        - error
+        - message
+        - statusCode
+      properties:
+        error:
+          type: string
+          example: "BadRequest"
+        message:
+          type: string
+          example: "Invalid request parameters"
+        statusCode:
+          type: integer
+          example: 400
+        details:
+          type: object
+          additionalProperties: true
+
+    ValidationError:
+      type: object
+      required:
+        - error
+        - message
+        - statusCode
+        - validationErrors
+      properties:
+        error:
+          type: string
+          example: "ValidationError"
+        message:
+          type: string
+          example: "Request validation failed"
+        statusCode:
+          type: integer
+          example: 422
+        validationErrors:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+
+    User:
+      type: object
+      required:
+        - id
+        - email
+        - name
+        - role
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: "123e4567-e89b-12d3-a456-426614174000"
+        email:
+          type: string
+          format: email
+          example: "john.doe@example.com"
+        name:
+          type: string
+          example: "John Doe"
+        role:
+          type: string
+          enum: [admin, manager, contractor, adjuster]
+          example: "contractor"
+        organizationId:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    Project:
+      type: object
+      required:
+        - id
+        - name
+        - status
+        - ownerId
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: "Residential Roof Repair"
+        description:
+          type: string
+          example: "Complete roof replacement for residential property"
+        status:
+          type: string
+          enum: [planning, in_progress, completed, cancelled]
+          example: "in_progress"
+        ownerId:
+          type: string
+          format: uuid
+        organizationId:
+          type: string
+          format: uuid
+        address:
+          type: object
+          properties:
+            street:
+              type: string
+            city:
+              type: string
+            state:
+              type: string
+            zipCode:
+              type: string
+        metadata:
+          type: object
+          additionalProperties: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    Checklist:
+      type: object
+      required:
+        - id
+        - projectId
+        - name
+        - items
+      properties:
+        id:
+          type: string
+          format: uuid
+        projectId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: "Roof Inspection Checklist"
+        description:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChecklistItem'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    ChecklistItem:
+      type: object
+      required:
+        - id
+        - title
+        - completed
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          example: "Inspect shingles for damage"
+        description:
+          type: string
+        completed:
+          type: boolean
+          default: false
+        completedAt:
+          type: string
+          format: date-time
+        completedBy:
+          type: string
+          format: uuid
+        order:
+          type: integer
+          example: 1
+        attachments:
+          type: array
+          items:
+            type: string
+            format: uuid
+
+    Photo:
+      type: object
+      required:
+        - id
+        - projectId
+        - url
+        - uploadedBy
+      properties:
+        id:
+          type: string
+          format: uuid
+        projectId:
+          type: string
+          format: uuid
+        url:
+          type: string
+          format: uri
+          example: "https://s3.amazonaws.com/companycam/photos/abc123.jpg"
+        thumbnailUrl:
+          type: string
+          format: uri
+        uploadedBy:
+          type: string
+          format: uuid
+        caption:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        aiAnalysis:
+          $ref: '#/components/schemas/AIAnalysis'
+        metadata:
+          type: object
+          properties:
+            width:
+              type: integer
+            height:
+              type: integer
+            size:
+              type: integer
+            format:
+              type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    Video:
+      type: object
+      required:
+        - id
+        - projectId
+        - url
+        - uploadedBy
+      properties:
+        id:
+          type: string
+          format: uuid
+        projectId:
+          type: string
+          format: uuid
+        url:
+          type: string
+          format: uri
+        thumbnailUrl:
+          type: string
+          format: uri
+        uploadedBy:
+          type: string
+          format: uuid
+        duration:
+          type: integer
+          description: Duration in seconds
+        caption:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        aiAnalysis:
+          $ref: '#/components/schemas/AIAnalysis'
+        createdAt:
+          type: string
+          format: date-time
+
+    AIAnalysis:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [pending, processing, completed, failed]
+        damageDetection:
+          type: object
+          properties:
+            detected:
+              type: boolean
+            damages:
+              type: array
+              items:
+                type: object
+                properties:
+                  type:
+                    type: string
+                    enum: [hail_impact, wind_damage, missing_shingles, water_damage]
+                  severity:
+                    type: string
+                    enum: [low, medium, high, critical]
+                  confidence:
+                    type: number
+                    format: float
+                    minimum: 0
+                    maximum: 1
+                  boundingBox:
+                    type: object
+                    properties:
+                      x:
+                        type: number
+                      y:
+                        type: number
+                      width:
+                        type: number
+                      height:
+                        type: number
+        materialDetection:
+          type: object
+          properties:
+            detected:
+              type: boolean
+            materials:
+              type: array
+              items:
+                type: object
+                properties:
+                  type:
+                    type: string
+                    example: "shingles"
+                  brand:
+                    type: string
+                  count:
+                    type: integer
+                  confidence:
+                    type: number
+                    format: float
+        objectDetection:
+          type: object
+          properties:
+            objects:
+              type: array
+              items:
+                type: object
+                properties:
+                  label:
+                    type: string
+                  confidence:
+                    type: number
+                    format: float
+                  boundingBox:
+                    type: object
+        processingTime:
+          type: number
+          description: Processing time in milliseconds
+        completedAt:
+          type: string
+          format: date-time
+
+    Material:
+      type: object
+      required:
+        - id
+        - projectId
+        - type
+        - quantity
+      properties:
+        id:
+          type: string
+          format: uuid
+        projectId:
+          type: string
+          format: uuid
+        type:
+          type: string
+          example: "shingles"
+        brand:
+          type: string
+          example: "CertainTeed"
+        quantity:
+          type: integer
+        unit:
+          type: string
+          example: "bundles"
+        verified:
+          type: boolean
+          default: false
+        verifiedBy:
+          type: string
+          format: uuid
+        verifiedAt:
+          type: string
+          format: date-time
+        photoId:
+          type: string
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+
+    Report:
+      type: object
+      required:
+        - id
+        - projectId
+        - type
+        - status
+      properties:
+        id:
+          type: string
+          format: uuid
+        projectId:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [insurance, progress, material, inspection]
+        status:
+          type: string
+          enum: [draft, pending, completed, submitted]
+        title:
+          type: string
+        data:
+          type: object
+          additionalProperties: true
+        generatedBy:
+          type: string
+          format: uuid
+        downloadUrl:
+          type: string
+          format: uri
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+paths:
+  # Authentication Endpoints
+  /auth/register:
+    post:
+      tags:
+        - Authentication
+      summary: Register new user
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+                - password
+                - name
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  format: password
+                  minLength: 8
+                name:
+                  type: string
+                organizationId:
+                  type: string
+                  format: uuid
+            example:
+              email: "john.doe@example.com"
+              password: "SecurePass123!"
+              name: "John Doe"
+      responses:
+        '201':
+          description: User registered successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/User'
+                  token:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /auth/login:
+    post:
+      tags:
+        - Authentication
+      summary: Login user
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+                - password
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+            example:
+              email: "john.doe@example.com"
+              password: "SecurePass123!"
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/User'
+                  token:
+                    type: string
+                  expiresIn:
+                    type: integer
+                    example: 3600
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/refresh:
+    post:
+      tags:
+        - Authentication
+      summary: Refresh authentication token
+      responses:
+        '200':
+          description: Token refreshed successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+                  expiresIn:
+                    type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/logout:
+    post:
+      tags:
+        - Authentication
+      summary: Logout user
+      responses:
+        '200':
+          description: Logout successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: "Logged out successfully"
+
+  # User Endpoints
+  /users/me:
+    get:
+      tags:
+        - Users
+      summary: Get current user profile
+      responses:
+        '200':
+          description: User profile retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    put:
+      tags:
+        - Users
+      summary: Update current user profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: Profile updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /users/{userId}:
+    get:
+      tags:
+        - Users
+      summary: Get user by ID
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: User retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # Project Endpoints
+  /projects:
+    get:
+      tags:
+        - Projects
+      summary: List all projects
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [planning, in_progress, completed, cancelled]
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+            maximum: 100
+      responses:
+        '200':
+          description: Projects retrieved successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  projects:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Project'
+                  pagination:
+                    type: object
+                    properties:
+                      page:
+                        type: integer
+                      limit:
+                        type: integer
+                      total:
+                        type: integer
+                      pages:
+                        type: integer
+
+    post:
+      tags:
+        - Projects
+      summary: Create new project
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+                address:
+                  type: object
+                  properties:
+                    street:
+                      type: string
+                    city:
+                      type: string
+                    state:
+                      type: string
+                    zipCode:
+                      type: string
+            example:
+              name: "Residential Roof Repair"
+              description: "Complete roof replacement"
+              address:
+                street: "123 Main St"
+                city: "Springfield"
+                state: "IL"
+                zipCode: "62701"
+      responses:
+        '201':
+          description: Project created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Project'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /projects/{projectId}:
+    get:
+      tags:
+        - Projects
+      summary: Get project by ID
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Project retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Project'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags:
+        - Projects
+      summary: Update project
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+                status:
+                  type: string
+                  enum: [planning, in_progress, completed, cancelled]
+      responses:
+        '200':
+          description: Project updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Project'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags:
+        - Projects
+      summary: Delete project
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Project deleted successfully
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # Checklist Endpoints
+  /projects/{projectId}/checklists:
+    get:
+      tags:
+        - Checklists
+      summary: Get project checklists
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Checklists retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  checklists:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Checklist'
+
+    post:
+      tags:
+        - Checklists
+      summary: Create checklist
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - title
+                    properties:
+                      title:
+                        type: string
+                      description:
+                        type: string
+                      order:
+                        type: integer
+      responses:
+        '201':
+          description: Checklist created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Checklist'
+
+  /checklists/{checklistId}:
+    get:
+      tags:
+        - Checklists
+      summary: Get checklist by ID
+      parameters:
+        - name: checklistId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Checklist retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Checklist'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags:
+        - Checklists
+      summary: Update checklist
+      parameters:
+        - name: checklistId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+      responses:
+        '200':
+          description: Checklist updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Checklist'
+
+    delete:
+      tags:
+        - Checklists
+      summary: Delete checklist
+      parameters:
+        - name: checklistId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Checklist deleted
+
+  /checklists/{checklistId}/items/{itemId}:
+    put:
+      tags:
+        - Checklists
+      summary: Update checklist item
+      parameters:
+        - name: checklistId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: itemId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                description:
+                  type: string
+                completed:
+                  type: boolean
+      responses:
+        '200':
+          description: Item updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChecklistItem'
+
+  /checklists/{checklistId}/items/{itemId}/complete:
+    post:
+      tags:
+        - Checklists
+      summary: Mark checklist item as complete
+      parameters:
+        - name: checklistId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: itemId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Item marked complete
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChecklistItem'
+
+  /checklists/{checklistId}/items/next:
+    get:
+      tags:
+        - Checklists
+      summary: Get next incomplete checklist item
+      parameters:
+        - name: checklistId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Next item retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChecklistItem'
+        '404':
+          description: No incomplete items found
+
+  # Photo Endpoints
+  /projects/{projectId}/photos:
+    get:
+      tags:
+        - Photos
+      summary: Get project photos
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Photos retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  photos:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Photo'
+                  pagination:
+                    type: object
+
+    post:
+      tags:
+        - Photos
+      summary: Upload photo
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+                caption:
+                  type: string
+                tags:
+                  type: array
+                  items:
+                    type: string
+                autoAnalyze:
+                  type: boolean
+                  default: true
+      responses:
+        '201':
+          description: Photo uploaded successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Photo'
+        '413':
+          description: File too large
+
+  /photos/{photoId}:
+    get:
+      tags:
+        - Photos
+      summary: Get photo by ID
+      parameters:
+        - name: photoId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Photo retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Photo'
+
+    put:
+      tags:
+        - Photos
+      summary: Update photo metadata
+      parameters:
+        - name: photoId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                caption:
+                  type: string
+                tags:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: Photo updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Photo'
+
+    delete:
+      tags:
+        - Photos
+      summary: Delete photo
+      parameters:
+        - name: photoId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Photo deleted
+
+  /photos/{photoId}/analyze:
+    post:
+      tags:
+        - AI Analysis
+      summary: Trigger AI analysis on photo
+      parameters:
+        - name: photoId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                analysisTypes:
+                  type: array
+                  items:
+                    type: string
+                    enum: [damage_detection, material_detection, object_detection]
+                  default: [damage_detection, material_detection, object_detection]
+      responses:
+        '202':
+          description: Analysis started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  analysisId:
+                    type: string
+                    format: uuid
+                  status:
+                    type: string
+                    example: "processing"
+
+  /photos/{photoId}/analysis:
+    get:
+      tags:
+        - AI Analysis
+      summary: Get photo analysis results
+      parameters:
+        - name: photoId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Analysis results retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AIAnalysis'
+
+  # Video Endpoints
+  /projects/{projectId}/videos:
+    get:
+      tags:
+        - Videos
+      summary: Get project videos
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Videos retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  videos:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Video'
+                  pagination:
+                    type: object
+
+    post:
+      tags:
+        - Videos
+      summary: Upload video
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+                caption:
+                  type: string
+                autoAnalyze:
+                  type: boolean
+                  default: true
+      responses:
+        '201':
+          description: Video uploaded successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Video'
+
+  /videos/{videoId}:
+    get:
+      tags:
+        - Videos
+      summary: Get video by ID
+      parameters:
+        - name: videoId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Video retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Video'
+
+    delete:
+      tags:
+        - Videos
+      summary: Delete video
+      parameters:
+        - name: videoId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Video deleted
+
+  # Material Endpoints
+  /projects/{projectId}/materials:
+    get:
+      tags:
+        - Materials
+      summary: Get project materials
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Materials retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  materials:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Material'
+
+    post:
+      tags:
+        - Materials
+      summary: Add material to project
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - type
+                - quantity
+              properties:
+                type:
+                  type: string
+                brand:
+                  type: string
+                quantity:
+                  type: integer
+                unit:
+                  type: string
+                photoId:
+                  type: string
+                  format: uuid
+      responses:
+        '201':
+          description: Material added
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Material'
+
+  /materials/{materialId}/verify:
+    post:
+      tags:
+        - Materials
+      summary: Verify material delivery
+      parameters:
+        - name: materialId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                verified:
+                  type: boolean
+                actualQuantity:
+                  type: integer
+      responses:
+        '200':
+          description: Material verified
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Material'
+
+  # Report Endpoints
+  /projects/{projectId}/reports:
+    get:
+      tags:
+        - Reports
+      summary: Get project reports
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum: [insurance, progress, material, inspection]
+      responses:
+        '200':
+          description: Reports retrieved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reports:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Report'
+
+    post:
+      tags:
+        - Reports
+      summary: Generate new report
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - type
+              properties:
+                type:
+                  type: string
+                  enum: [insurance, progress, material, inspection]
+                title:
+                  type: string
+                includePhotos:
+                  type: boolean
+                  default: true
+                includeDamageAnalysis:
+                  type: boolean
+                  default: true
+      responses:
+        '202':
+          description: Report generation started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Report'
+
+  /reports/{reportId}:
+    get:
+      tags:
+        - Reports
+      summary: Get report by ID
+      parameters:
+        - name: reportId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Report retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Report'
+
+  /reports/{reportId}/download:
+    get:
+      tags:
+        - Reports
+      summary: Download report
+      parameters:
+        - name: reportId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [pdf, excel, json]
+            default: pdf
+      responses:
+        '200':
+          description: Report download
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+            application/json:
+              schema:
+                type: object
+
+  # AI Natural Language Endpoints
+  /ai/checklist/update:
+    post:
+      tags:
+        - AI Analysis
+      summary: Update checklist via natural language
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - checklistId
+                - input
+              properties:
+                checklistId:
+                  type: string
+                  format: uuid
+                input:
+                  type: string
+                  example: "Mark roof inspection as complete"
+                inputType:
+                  type: string
+                  enum: [text, voice]
+                  default: text
+            example:
+              checklistId: "123e4567-e89b-12d3-a456-426614174000"
+              input: "Mark roof inspection as complete"
+              inputType: "voice"
+      responses:
+        '200':
+          description: Checklist updated via AI
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  updatedItems:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ChecklistItem'
+                  interpretation:
+                    type: string
+
+  /ai/checklist/query:
+    post:
+      tags:
+        - AI Analysis
+      summary: Query checklist via natural language
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - checklistId
+                - query
+              properties:
+                checklistId:
+                  type: string
+                  format: uuid
+                query:
+                  type: string
+                  example: "What tasks are remaining?"
+            example:
+              checklistId: "123e4567-e89b-12d3-a456-426614174000"
+              query: "What tasks are remaining?"
+      responses:
+        '200':
+          description: Query results
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  answer:
+                    type: string
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ChecklistItem'
+
+  # Health Check
+  /health:
+    get:
+      tags:
+        - System
+      summary: Health check endpoint
+      security: []
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: "healthy"
+                  timestamp:
+                    type: string
+                    format: date-time
+                  version:
+                    type: string
+
+components:
+  responses:
+    BadRequest:
+      description: Bad request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: "BadRequest"
+            message: "Invalid request parameters"
+            statusCode: 400
+
+    Unauthorized:
+      description: Unauthorized
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: "Unauthorized"
+            message: "Authentication required"
+            statusCode: 401
+
+    Forbidden:
+      description: Forbidden
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: "Forbidden"
+            message: "Insufficient permissions"
+            statusCode: 403
+
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: "NotFound"
+            message: "Resource not found"
+            statusCode: 404
+
+    ValidationError:
+      description: Validation error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ValidationError'
+
+    RateLimitExceeded:
+      description: Rate limit exceeded
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: "RateLimitExceeded"
+            message: "Rate limit exceeded. Maximum 1000 requests per minute."
+            statusCode: 429
+
+x-amazon-apigateway-request-validators:
+  all:
+    validateRequestBody: true
+    validateRequestParameters: true
+  params-only:
+    validateRequestBody: false
+    validateRequestParameters: true
+
+x-amazon-apigateway-gateway-responses:
+  THROTTLED:
+    statusCode: 429
+    responseTemplates:
+      application/json: '{"error": "RateLimitExceeded", "message": "Rate limit exceeded", "statusCode": 429}'
+  UNAUTHORIZED:
+    statusCode: 401
+    responseTemplates:
+      application/json: '{"error": "Unauthorized", "message": "Authentication required", "statusCode": 401}'
+  ACCESS_DENIED:
+    statusCode: 403
+    responseTemplates:
+      application/json: '{"error": "Forbidden", "message": "Access denied", "statusCode": 403}'
+
+x-amazon-apigateway-policy:
+  Version: "2012-10-17"
+  Statement:
+    - Effect: Allow
+      Principal: "*"
+      Action: execute-api:Invoke
+      Resource: "*"

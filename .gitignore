@@ -1,0 +1,27 @@
+# Xcode
+.DS_Store
+*.swp
+*.lock
+*.tmp
+*~
+
+# Build artifacts
+build/
+DerivedData/
+*.xcscmblueprint
+
+# API Keys - NEVER COMMIT
+*.xcconfig
+Config/Config.xcconfig
+CompanyCamProjectManagement/Config/Config.xcconfig
+
+# Swift Package Manager
+Package.resolved
+
+# IDEs
+.vscode/
+.idea/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+
+.env

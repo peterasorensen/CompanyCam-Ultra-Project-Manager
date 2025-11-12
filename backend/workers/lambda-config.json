@@ -1,0 +1,227 @@
+{
+  "workers": {
+    "photo_processor": {
+      "function_name": "companycam-photo-processor",
+      "description": "Processes S3 photo uploads and dispatches to AI workers",
+      "runtime": "python3.11",
+      "handler": "photo_processor.handler.lambda_handler",
+      "memory": 512,
+      "timeout": 60,
+      "environment": {
+        "DB_SECRET_NAME": "companycam/database",
+        "DAMAGE_ANALYZER_QUEUE_URL": "${DAMAGE_ANALYZER_QUEUE_URL}",
+        "MATERIAL_DETECTOR_QUEUE_URL": "${MATERIAL_DETECTOR_QUEUE_URL}",
+        "VOLUME_ESTIMATOR_QUEUE_URL": "${VOLUME_ESTIMATOR_QUEUE_URL}",
+        "LOG_LEVEL": "INFO"
+      },
+      "triggers": [
+        {
+          "type": "s3",
+          "bucket": "companycam-photos",
+          "events": ["s3:ObjectCreated:*"],
+          "prefix": "projects/",
+          "suffix": ""
+        }
+      ],
+      "reserved_concurrent_executions": 100
+    },
+    "ai_damage_analyzer": {
+      "function_name": "companycam-damage-analyzer",
+      "description": "Analyzes photos for damage using OpenAI Vision API",
+      "runtime": "python3.11",
+      "handler": "ai_damage_analyzer.handler.lambda_handler",
+      "memory": 1024,
+      "timeout": 300,
+      "environment": {
+        "DB_SECRET_NAME": "companycam/database",
+        "OPENAI_API_KEY_SECRET": "companycam/openai-api-key",
+        "WEBHOOK_QUEUE_URL": "${WEBHOOK_QUEUE_URL}",
+        "LOG_LEVEL": "INFO"
+      },
+      "triggers": [
+        {
+          "type": "sqs",
+          "queue": "damage-analyzer-queue",
+          "batch_size": 1,
+          "max_batching_window": 0
+        }
+      ],
+      "reserved_concurrent_executions": 10,
+      "dead_letter_queue": "damage-analyzer-dlq"
+    },
+    "ai_material_detector": {
+      "function_name": "companycam-material-detector",
+      "description": "Detects and counts materials using Replicate API",
+      "runtime": "python3.11",
+      "handler": "ai_material_detector.handler.lambda_handler",
+      "memory": 1024,
+      "timeout": 300,
+      "environment": {
+        "DB_SECRET_NAME": "companycam/database",
+        "REPLICATE_API_KEY_SECRET": "companycam/replicate-api-key",
+        "WEBHOOK_QUEUE_URL": "${WEBHOOK_QUEUE_URL}",
+        "LOG_LEVEL": "INFO"
+      },
+      "triggers": [
+        {
+          "type": "sqs",
+          "queue": "material-detector-queue",
+          "batch_size": 1,
+          "max_batching_window": 0
+        }
+      ],
+      "reserved_concurrent_executions": 10,
+      "dead_letter_queue": "material-detector-dlq"
+    },
+    "ai_volume_estimator": {
+      "function_name": "companycam-volume-estimator",
+      "description": "Estimates volumes and measurements from photos",
+      "runtime": "python3.11",
+      "handler": "ai_volume_estimator.handler.lambda_handler",
+      "memory": 1024,
+      "timeout": 300,
+      "environment": {
+        "DB_SECRET_NAME": "companycam/database",
+        "OPENAI_API_KEY_SECRET": "companycam/openai-api-key",
+        "WEBHOOK_QUEUE_URL": "${WEBHOOK_QUEUE_URL}",
+        "LOG_LEVEL": "INFO"
+      },
+      "triggers": [
+        {
+          "type": "sqs",
+          "queue": "volume-estimator-queue",
+          "batch_size": 1,
+          "max_batching_window": 0
+        }
+      ],
+      "reserved_concurrent_executions": 10,
+      "dead_letter_queue": "volume-estimator-dlq"
+    },
+    "report_generator": {
+      "function_name": "companycam-report-generator",
+      "description": "Generates PDF reports from analysis results",
+      "runtime": "python3.11",
+      "handler": "report_generator.handler.lambda_handler",
+      "memory": 2048,
+      "timeout": 300,
+      "environment": {
+        "DB_SECRET_NAME": "companycam/database",
+        "REPORTS_S3_BUCKET": "companycam-reports",
+        "WEBHOOK_QUEUE_URL": "${WEBHOOK_QUEUE_URL}",
+        "LOG_LEVEL": "INFO"
+      },
+      "triggers": [
+        {
+          "type": "sqs",
+          "queue": "report-generator-queue",
+          "batch_size": 1,
+          "max_batching_window": 0
+        }
+      ],
+      "reserved_concurrent_executions": 5,
+      "dead_letter_queue": "report-generator-dlq"
+    },
+    "webhook_dispatcher": {
+      "function_name": "companycam-webhook-dispatcher",
+      "description": "Sends webhooks for events",
+      "runtime": "python3.11",
+      "handler": "webhook_dispatcher.handler.lambda_handler",
+      "memory": 512,
+      "timeout": 30,
+      "environment": {
+        "DB_SECRET_NAME": "companycam/database",
+        "WEBHOOK_SECRET_NAME": "companycam/webhook-secret",
+        "LOG_LEVEL": "INFO"
+      },
+      "triggers": [
+        {
+          "type": "sqs",
+          "queue": "webhook-queue",
+          "batch_size": 10,
+          "max_batching_window": 5
+        }
+      ],
+      "reserved_concurrent_executions": 50,
+      "dead_letter_queue": "webhook-dlq"
+    }
+  },
+  "iam_policies": {
+    "s3_access": {
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": [
+        "arn:aws:s3:::companycam-photos/*",
+        "arn:aws:s3:::companycam-reports/*"
+      ]
+    },
+    "sqs_access": {
+      "Effect": "Allow",
+      "Action": [
+        "sqs:SendMessage",
+        "sqs:ReceiveMessage",
+        "sqs:DeleteMessage",
+        "sqs:GetQueueAttributes"
+      ],
+      "Resource": "arn:aws:sqs:*:*:companycam-*"
+    },
+    "secrets_access": {
+      "Effect": "Allow",
+      "Action": [
+        "secretsmanager:GetSecretValue"
+      ],
+      "Resource": "arn:aws:secretsmanager:*:*:secret:companycam/*"
+    },
+    "cloudwatch_logs": {
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogGroup",
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
+      "Resource": "arn:aws:logs:*:*:log-group:/aws/lambda/companycam-*"
+    },
+    "vpc_access": {
+      "Effect": "Allow",
+      "Action": [
+        "ec2:CreateNetworkInterface",
+        "ec2:DescribeNetworkInterfaces",
+        "ec2:DeleteNetworkInterface"
+      ],
+      "Resource": "*"
+    }
+  },
+  "cloudwatch_alarms": {
+    "high_error_rate": {
+      "metric": "Errors",
+      "threshold": 5,
+      "evaluation_periods": 2,
+      "comparison": "GreaterThanThreshold",
+      "description": "Alert when error rate exceeds 5%"
+    },
+    "long_duration": {
+      "metric": "Duration",
+      "threshold": 30000,
+      "evaluation_periods": 3,
+      "comparison": "GreaterThanThreshold",
+      "description": "Alert when duration exceeds 30 seconds"
+    },
+    "throttled_requests": {
+      "metric": "Throttles",
+      "threshold": 10,
+      "evaluation_periods": 1,
+      "comparison": "GreaterThanThreshold",
+      "description": "Alert when requests are throttled"
+    },
+    "dlq_messages": {
+      "metric": "ApproximateNumberOfMessagesVisible",
+      "threshold": 1,
+      "evaluation_periods": 1,
+      "comparison": "GreaterThanThreshold",
+      "description": "Alert when messages in DLQ"
+    }
+  }
+}
