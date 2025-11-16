@@ -26,6 +26,10 @@ struct CreateProjectView: View {
     @State private var showError = false
     @State private var isRecording = false
     @State private var isProcessingVoice = false
+    @State private var audioLevels: [Float]? = nil
+    @State private var useWebSocketMode = true // Toggle between WebSocket and REST API
+    @State private var connectionState: WebSocketState = .disconnected
+    @State private var liveTranscript = ""
 
     var canSave: Bool {
         !name.isEmpty && selectedIndustry != nil && !isCreating
@@ -36,10 +40,18 @@ struct CreateProjectView: View {
             Form {
                 Section {
                     VStack(spacing: 12) {
-                        Text("Fill out this form with a single voice message")
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-                            .multilineTextAlignment(.center)
+                        HStack {
+                            Text("Fill out this form with a single voice message")
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+
+                            Spacer()
+
+                            // Connection status indicator for WebSocket mode
+                            if useWebSocketMode {
+                                ConnectionStatusView(state: connectionState)
+                            }
+                        }
 
                         Button {
                             if isRecording {
@@ -62,10 +74,16 @@ struct CreateProjectView: View {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(isRecording ? "Recording..." : "Start Recording")
                                         .font(.headline)
-                                    Text("Try it!")
-                                        .font(.caption)
-                                        .foregroundColor(.green)
-                                        .bold()
+                                    if useWebSocketMode {
+                                        Text("Real-time streaming")
+                                            .font(.caption)
+                                            .foregroundColor(.green)
+                                            .bold()
+                                    } else {
+                                        Text("REST API mode")
+                                            .font(.caption)
+                                            .foregroundColor(.blue)
+                                    }
                                 }
 
                                 Spacer()
@@ -76,16 +94,31 @@ struct CreateProjectView: View {
 
                         // Voice wave animation while recording
                         if isRecording {
-                            VoiceWaveView()
+                            VoiceWaveView(audioLevels: audioLevels)
                                 .frame(height: 60)
                                 .padding(.horizontal)
+                        }
+
+                        // Live transcript display for WebSocket mode
+                        if useWebSocketMode && !liveTranscript.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Live Transcript:")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                Text(liveTranscript)
+                                    .font(.footnote)
+                                    .foregroundColor(.primary)
+                                    .padding(8)
+                                    .background(Color(.systemGray6))
+                                    .cornerRadius(8)
+                            }
                         }
 
                         if isProcessingVoice {
                             HStack(spacing: 8) {
                                 ProgressView()
                                     .scaleEffect(0.8)
-                                Text("Processing voice message...")
+                                Text(useWebSocketMode ? "Finalizing..." : "Processing voice message...")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                             }
@@ -208,44 +241,204 @@ struct CreateProjectView: View {
 
     private func startRecording() {
         isRecording = true
-        VoiceRecordingService.shared.startRecording()
+        audioLevels = nil
+        liveTranscript = ""
+
+        if useWebSocketMode {
+            startWebSocketRecording()
+        } else {
+            startRestRecording()
+        }
+    }
+
+    private func startWebSocketRecording() {
+        Task {
+            do {
+                // Get access token for WebSocket authentication
+                guard let token = AuthenticationService.shared.getAccessToken() else {
+                    await MainActor.run {
+                        errorMessage = "Authentication required"
+                        showError = true
+                        isRecording = false
+                    }
+                    return
+                }
+
+                // Start WebSocket session
+                try await RealtimeVoiceService.shared.startSession(token: token)
+
+                // Set up callbacks
+                await RealtimeVoiceService.shared.onTranscription { transcript in
+                    Task { @MainActor in
+                        self.liveTranscript = transcript
+                    }
+                }
+
+                await RealtimeVoiceService.shared.onFormFields { formFields in
+                    Task { @MainActor in
+                        self.updateFormFields(with: formFields)
+                    }
+                }
+
+                await RealtimeVoiceService.shared.onConnectionState { state in
+                    Task { @MainActor in
+                        self.connectionState = state
+                    }
+                }
+
+                await RealtimeVoiceService.shared.onError { error in
+                    Task { @MainActor in
+                        self.errorMessage = error.localizedDescription
+                        self.showError = true
+                    }
+                }
+
+                // Set up audio level callback
+                VoiceRecordingService.shared.onAudioLevels = { levels in
+                    Task { @MainActor in
+                        self.audioLevels = levels
+                    }
+                }
+
+                // Set up audio chunk streaming
+                VoiceRecordingService.shared.onAudioChunk = { audioData in
+                    Task {
+                        do {
+                            try await RealtimeVoiceService.shared.streamAudioChunk(audioData)
+                        } catch {
+                            print("Error streaming audio chunk: \(error)")
+                        }
+                    }
+                }
+
+                // Start recording in WebSocket mode
+                await MainActor.run {
+                    VoiceRecordingService.shared.startRecording(mode: .webSocket)
+                }
+
+            } catch {
+                await MainActor.run {
+                    errorMessage = "Failed to start WebSocket session: \(error.localizedDescription)"
+                    showError = true
+                    isRecording = false
+                }
+            }
+        }
+    }
+
+    private func startRestRecording() {
+        // Set up audio levels callback for wave animation
+        VoiceRecordingService.shared.onAudioLevels = { levels in
+            Task { @MainActor in
+                self.audioLevels = levels
+            }
+        }
+
+        // Start recording without streaming chunks (only process final audio)
+        VoiceRecordingService.shared.startRecording(mode: .rest)
     }
 
     private func stopRecording() {
         isRecording = false
         isProcessingVoice = true
 
+        if useWebSocketMode {
+            stopWebSocketRecording()
+        } else {
+            stopRestRecording()
+        }
+    }
+
+    private func stopWebSocketRecording() {
         Task {
             do {
-                let audioData = try await VoiceRecordingService.shared.stopRecording()
-                let result = try await VoiceService.shared.parseProjectForm(audioData: audioData)
+                // Stop recording
+                _ = try await VoiceRecordingService.shared.stopRecording()
+
+                // Commit audio buffer and request final response
+                try await RealtimeVoiceService.shared.commitAudio()
+                try await RealtimeVoiceService.shared.requestResponse()
+
+                // Wait a bit for final response
+                try await Task.sleep(nanoseconds: 2_000_000_000) // 2 seconds
+
+                // Stop WebSocket session
+                await RealtimeVoiceService.shared.stopSession()
 
                 await MainActor.run {
-                    // Fill in the form fields
-                    name = result.name
-                    description = result.description ?? ""
-                    address = result.address ?? ""
-                    clientName = result.clientName ?? ""
-                    clientEmail = result.clientEmail ?? ""
-                    clientPhone = result.clientPhone ?? ""
-                    if let budget = result.budget {
-                        estimatedValue = budget
-                    }
-
-                    // Select industry if found
-                    if let industryName = result.industry {
-                        selectedIndustry = IndustryModel.allIndustries.first { $0.name.lowercased() == industryName.lowercased() }
-                    }
-
                     isProcessingVoice = false
+                    // Clear callbacks
+                    VoiceRecordingService.shared.onAudioLevels = nil
+                    VoiceRecordingService.shared.onAudioChunk = nil
+                    audioLevels = nil
                 }
             } catch {
+                print("❌ WebSocket recording error: \(error)")
                 await MainActor.run {
                     isProcessingVoice = false
                     errorMessage = "Failed to process voice: \(error.localizedDescription)"
                     showError = true
                 }
             }
+        }
+    }
+
+    private func stopRestRecording() {
+        // Clear audio levels callback
+        VoiceRecordingService.shared.onAudioLevels = nil
+        audioLevels = nil
+
+        Task {
+            do {
+                // Get final complete audio and process it
+                let audioData = try await VoiceRecordingService.shared.stopRecording(streaming: false)
+                print("📊 Final audio size: \(audioData.count) bytes")
+
+                let result = try await VoiceService.shared.parseProjectForm(audioData: audioData)
+                print("✅ Parse successful: \(result)")
+
+                await MainActor.run {
+                    updateFormFields(with: result)
+                    isProcessingVoice = false
+                }
+            } catch {
+                print("❌ Parse error: \(error)")
+                await MainActor.run {
+                    isProcessingVoice = false
+                    errorMessage = "Failed to process voice: \(error.localizedDescription)"
+                    showError = true
+                }
+            }
+        }
+    }
+
+    private func updateFormFields(with result: VoiceProjectFormResult) {
+        // Only update non-empty fields to avoid overwriting
+        if !result.name.isEmpty {
+            name = result.name
+        }
+        if let desc = result.description, !desc.isEmpty {
+            description = desc
+        }
+        if let addr = result.address, !addr.isEmpty {
+            address = addr
+        }
+        if let client = result.clientName, !client.isEmpty {
+            clientName = client
+        }
+        if let email = result.clientEmail, !email.isEmpty {
+            clientEmail = email
+        }
+        if let phone = result.clientPhone, !phone.isEmpty {
+            clientPhone = phone
+        }
+        if let budget = result.budget {
+            estimatedValue = budget
+        }
+
+        // Select industry if found
+        if let industryName = result.industry {
+            selectedIndustry = IndustryModel.allIndustries.first { $0.name.lowercased() == industryName.lowercased() }
         }
     }
 
@@ -391,29 +584,156 @@ struct IndustryPickerView: View {
 }
 
 // MARK: - Voice Wave Animation
+/// Sleek, futuristic audio waveform visualization
+///
+/// Modern waveform with 24 thin bars that react to real-time microphone input
+/// Features smooth animations, vibrant gradients, and dynamic movement
 struct VoiceWaveView: View {
-    @State private var animationValues: [CGFloat] = Array(repeating: 0.3, count: 5)
+    @State private var animationValues: [CGFloat] = Array(repeating: 0.15, count: 24)
+    @State private var fallbackTimer: Timer?
+    @State private var phase: Double = 0
 
-    private let timer = Timer.publish(every: 0.15, on: .main, in: .common).autoconnect()
+    // Audio levels from 0.0 to 1.0 - if nil, use fallback animation
+    let audioLevels: [Float]?
+
+    private let numberOfBars = 24
+    private let maxBarHeight: CGFloat = 80
+    private let minBarHeight: CGFloat = 4
+    private let barWidth: CGFloat = 3
 
     var body: some View {
-        HStack(spacing: 8) {
-            ForEach(0..<5, id: \.self) { index in
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(Color.red)
-                    .frame(width: 8)
-                    .frame(height: 60 * animationValues[index])
+        HStack(spacing: 3) {
+            ForEach(0..<numberOfBars, id: \.self) { index in
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(
+                        LinearGradient(
+                            gradient: Gradient(stops: [
+                                .init(color: Color.red.opacity(0.4), location: 0),
+                                .init(color: Color.red.opacity(0.7), location: 0.5),
+                                .init(color: Color.red, location: 1.0)
+                            ]),
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .frame(width: barWidth)
+                    .frame(height: calculateBarHeight(for: index))
+                    .shadow(color: Color.red.opacity(0.3), radius: 2, x: 0, y: 1)
                     .animation(
-                        .easeInOut(duration: 0.3),
+                        .spring(response: 0.08, dampingFraction: 0.7, blendDuration: 0.05),
                         value: animationValues[index]
                     )
             }
         }
-        .onReceive(timer) { _ in
-            // Randomly animate each bar to simulate voice input
-            for i in 0..<5 {
-                animationValues[i] = CGFloat.random(in: 0.3...1.0)
+        .frame(height: maxBarHeight)
+        .onAppear {
+            if audioLevels == nil {
+                startFallbackAnimation()
             }
+        }
+        .onChange(of: audioLevels) { oldValue, newLevels in
+            if let levels = newLevels {
+                stopFallbackAnimation()
+                updateWithAudioLevels(levels)
+            } else {
+                startFallbackAnimation()
+            }
+        }
+        .onDisappear {
+            stopFallbackAnimation()
+        }
+    }
+
+    private func calculateBarHeight(for index: Int) -> CGFloat {
+        let normalizedValue = animationValues[index]
+        let height = max(minBarHeight, maxBarHeight * normalizedValue)
+        return height
+    }
+
+    private func updateWithAudioLevels(_ levels: [Float]) {
+        // Distribute levels across all bars with interpolation
+        for i in 0..<numberOfBars {
+            let levelIndex = Int(Float(i) / Float(numberOfBars) * Float(levels.count))
+            let clampedIndex = min(levelIndex, levels.count - 1)
+            let level = levels[clampedIndex]
+
+            // Add some variation and smoothing
+            let smoothedLevel = CGFloat(max(0.08, min(1.0, level)))
+            let variation = CGFloat.random(in: 0.85...1.15)
+            animationValues[i] = smoothedLevel * variation
+        }
+    }
+
+    private func startFallbackAnimation() {
+        guard fallbackTimer == nil else { return }
+
+        fallbackTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [self] timer in
+            if audioLevels == nil {
+                phase += 0.12
+
+                for i in 0..<numberOfBars {
+                    // Create wave-like motion
+                    let offset = Double(i) * 0.3
+                    let wave = sin(phase + offset) * 0.3 + 0.5
+                    let randomness = CGFloat.random(in: 0.1...0.25)
+                    animationValues[i] = CGFloat(wave) + randomness
+                }
+            } else {
+                stopFallbackAnimation()
+            }
+        }
+    }
+
+    private func stopFallbackAnimation() {
+        fallbackTimer?.invalidate()
+        fallbackTimer = nil
+    }
+}
+
+// MARK: - Connection Status View
+struct ConnectionStatusView: View {
+    let state: WebSocketState
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(statusColor)
+                .frame(width: 8, height: 8)
+            Text(statusText)
+                .font(.caption2)
+                .foregroundColor(.secondary)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Color(.systemGray6))
+        .cornerRadius(12)
+    }
+
+    private var statusColor: Color {
+        switch state {
+        case .connected:
+            return .green
+        case .connecting, .reconnecting:
+            return .orange
+        case .disconnected:
+            return .gray
+        case .error:
+            return .red
+        }
+    }
+
+    private var statusText: String {
+        switch state {
+        case .connected:
+            return "Connected"
+        case .connecting:
+            return "Connecting..."
+        case .reconnecting(let attempt):
+            return "Reconnecting (\(attempt))..."
+        case .disconnected:
+            return "Disconnected"
+        case .error:
+            return "Error"
         }
     }
 }
@@ -422,3 +742,4 @@ struct VoiceWaveView: View {
     CreateProjectView()
         .modelContainer(for: Project.self, inMemory: true)
 }
+

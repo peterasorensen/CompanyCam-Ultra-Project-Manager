@@ -5,7 +5,9 @@ yarn.lock
 
 # Build output
 dist/
-*.js
+node_modules/
+build/
+*.min.js
 *.js.map
 *.d.ts
 

@@ -14,16 +14,16 @@ import UIKit
 @Observable
 class PhotoVideoAnalysisService {
     private let openAIAPIKey: String
-    private let replicateAPIKey: String
+    private let roboflowAPIKey: String
     private let visionQueue = DispatchQueue(label: "com.companycam.vision", qos: .userInitiated)
     private let session: URLSession
 
     // OpenAI Vision API endpoint
     private let visionAPIURL = "https://api.openai.com/v1/chat/completions"
 
-    init(openAIAPIKey: String, replicateAPIKey: String) {
+    init(openAIAPIKey: String, roboflowAPIKey: String) {
         self.openAIAPIKey = openAIAPIKey
-        self.replicateAPIKey = replicateAPIKey
+        self.roboflowAPIKey = roboflowAPIKey
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 30.0
         self.session = URLSession(configuration: config)

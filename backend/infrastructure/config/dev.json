@@ -1,7 +1,7 @@
 {
   "environment": "dev",
   "region": "us-east-1",
-  "account": "ACCOUNT_ID",
+  "account": "971422717446",
   "tags": {
     "Environment": "dev",
     "Project": "CompanyCam",

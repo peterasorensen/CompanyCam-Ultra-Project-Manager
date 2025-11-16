@@ -22,20 +22,29 @@ actor APIClient {
 
     struct Configuration {
         let baseURL: String
+        let webSocketURL: String
         let timeout: TimeInterval
         let maxRetries: Int
 
         static let production = Configuration(
             baseURL: "https://p9j1rtwfbe.execute-api.us-east-1.amazonaws.com/prod",
+            webSocketURL: "wss://your-websocket-id.execute-api.us-east-1.amazonaws.com/prod",
             timeout: 30,
             maxRetries: 3
         )
 
         static let staging = Configuration(
             baseURL: "https://staging-api.companycam.com/v1",
+            webSocketURL: "wss://staging-ws.companycam.com/v1",
             timeout: 30,
             maxRetries: 3
         )
+    }
+
+    // Get WebSocket URL for real-time voice
+    func getWebSocketURL(endpoint: APIEndpoint) -> String {
+        let wsBaseURL = baseURL.absoluteString.replacingOccurrences(of: "https://", with: "wss://")
+        return wsBaseURL + endpoint.path
     }
 
     // MARK: - Initialization
@@ -202,7 +211,8 @@ actor APIClient {
         headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
 
         // Add authentication - use Cognito token from AuthenticationService
-        if let token = AuthenticationService.shared.getAccessToken() {
+        // Note: This is called from within an actor, so we need to be careful about thread safety
+        if let token = await getAccessTokenForRequest() {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             print("🔑 APIClient: Sending request to \(finalURL.absoluteString)")
             print("🔑 Token (first 30 chars): \(String(token.prefix(30)))...")
@@ -222,6 +232,16 @@ actor APIClient {
         return request
     }
 
+    /// Get access token for API requests, handling actor thread safety
+    private func getAccessTokenForRequest() async -> String? {
+        // Since we're in an actor, we need to be careful about calling AuthenticationService
+        // The AuthenticationService.getAccessToken() is synchronous, so we can call it directly
+        // but we need to ensure we're not blocking the actor's executor
+        return await Task.detached {
+            return AuthenticationService.shared.getAccessToken()
+        }.value
+    }
+
     private func buildMultipartRequest(
         endpoint: APIEndpoint,
         data: Data,
@@ -237,7 +257,7 @@ actor APIClient {
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
 
         // Add authentication - use Cognito token from AuthenticationService
-        if let token = AuthenticationService.shared.getAccessToken() {
+        if let token = await getAccessTokenForRequest() {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
 

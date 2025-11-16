@@ -29,9 +29,22 @@
 		1814D2052EC3E6F600DE4C88 /* CompanyCamProjectManagementUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CompanyCamProjectManagementUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		18BA30E52ECA679100A9FF92 /* Exceptions for "CompanyCamProjectManagement" folder in "CompanyCamProjectManagement" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 1814D1E82EC3E6F500DE4C88 /* CompanyCamProjectManagement */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		1814D1EB2EC3E6F500DE4C88 /* CompanyCamProjectManagement */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				18BA30E52ECA679100A9FF92 /* Exceptions for "CompanyCamProjectManagement" folder in "CompanyCamProjectManagement" target */,
+			);
 			path = CompanyCamProjectManagement;
 			sourceTree = "<group>";
 		};
@@ -399,6 +412,9 @@
 				DEVELOPMENT_TEAM = 5T4TYS76K8;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = CompanyCamProjectManagement/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "";
+				INFOPLIST_KEY_LSApplicationCategoryType = "";
 				INFOPLIST_KEY_NSCameraUsageDescription = "This app requires camera access to capture photos for project documentation and analysis.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "This app requires microphone access for voice input when creating checklists and notes.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "This app requires access to your photo library to upload and analyze project photos.";
@@ -428,6 +444,9 @@
 				DEVELOPMENT_TEAM = 5T4TYS76K8;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = CompanyCamProjectManagement/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "";
+				INFOPLIST_KEY_LSApplicationCategoryType = "";
 				INFOPLIST_KEY_NSCameraUsageDescription = "This app requires camera access to capture photos for project documentation and analysis.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "This app requires microphone access for voice input when creating checklists and notes.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "This app requires access to your photo library to upload and analyze project photos.";

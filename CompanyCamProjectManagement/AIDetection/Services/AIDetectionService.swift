@@ -19,16 +19,12 @@ class AIDetectionService {
 
     struct Configuration {
         let useOpenAI: Bool
-        let useReplicate: Bool
         let openAIKey: String
-        let replicateKey: String
         let performanceTarget: Int // Target processing time in ms
 
         static let `default` = Configuration(
             useOpenAI: false,
-            useReplicate: true, // Using mock mode
             openAIKey: "",
-            replicateKey: "",
             performanceTarget: 500
         )
     }
@@ -43,7 +39,6 @@ class AIDetectionService {
     private let renderer: DetectionRenderer
 
     private var openAIProvider: OpenAIVisionProvider?
-    private var replicateProvider: ReplicateProvider?
 
     // MARK: - Initialization
 
@@ -65,15 +60,6 @@ class AIDetectionService {
                 timeout: 30.0
             )
             self.openAIProvider = OpenAIVisionProvider(configuration: openAIConfig)
-        }
-
-        if configuration.useReplicate {
-            let replicateConfig = ReplicateProvider.Configuration(
-                apiKey: configuration.replicateKey,
-                timeout: 60.0,
-                useMockMode: true
-            )
-            self.replicateProvider = ReplicateProvider(configuration: replicateConfig)
         }
     }
 
@@ -282,58 +268,6 @@ class AIDetectionService {
         }
     }
 
-    /// Detect using Replicate fine-tuned models
-    func detectUsingReplicate(
-        in image: UIImage,
-        modelType: ReplicateProvider.ModelType
-    ) async throws -> DetectionResult {
-        guard let provider = replicateProvider else {
-            throw AIDetectionError.providerNotConfigured(provider: "Replicate")
-        }
-
-        let startTime = Date()
-        let imageId = UUID()
-
-        let prediction = try await provider.runPrediction(
-            model: modelType,
-            image: image
-        )
-
-        // Parse results based on model type
-        let result: DetectionResult
-
-        switch modelType {
-        case .roofingDamageDetection:
-            let damages = try await provider.detectRoofingDamage(in: image)
-            result = createResultFromReplicateDamages(
-                damages,
-                imageId: imageId,
-                processingTimeMs: prediction.processingTimeMs
-            )
-
-        case .materialIdentification:
-            let materials = try await provider.identifyMaterials(in: image, industry: "construction")
-            result = createResultFromReplicateMaterials(
-                materials,
-                imageId: imageId,
-                processingTimeMs: prediction.processingTimeMs
-            )
-
-        case .volumeEstimation:
-            let volumes = try await provider.estimateVolume(in: image)
-            result = createResultFromReplicateVolumes(
-                volumes,
-                imageId: imageId,
-                processingTimeMs: prediction.processingTimeMs
-            )
-
-        default:
-            throw AIDetectionError.unsupportedModelType
-        }
-
-        return result
-    }
-
     // MARK: - Private Helpers
 
     private func calculateOverallConfidence(
@@ -365,10 +299,8 @@ class AIDetectionService {
     private func determineAPIProvider() -> String {
         if configuration.useOpenAI {
             return "OpenAI"
-        } else if configuration.useReplicate {
-            return "Replicate"
         } else {
-            return "Local"
+            return "Backend API" // Using backend for detection
         }
     }
 
@@ -405,111 +337,9 @@ class AIDetectionService {
         )
     }
 
-    // MARK: - Replicate Result Conversion
-
-    private func createResultFromReplicateDamages(
-        _ damages: [ReplicateProvider.ReplicateDamageDetection],
-        imageId: UUID,
-        processingTimeMs: Int
-    ) -> DetectionResult {
-        let detections = damages.map { damage in
-            DamageDetection(
-                damageType: DamageType(rawValue: damage.damageType) ?? .structuralDamage,
-                severity: DamageSeverity(rawValue: damage.severity) ?? .moderate,
-                confidence: damage.confidence,
-                boundingBox: DetectionBoundingBox(
-                    x: CGFloat(damage.boundingBox.x),
-                    y: CGFloat(damage.boundingBox.y),
-                    width: CGFloat(damage.boundingBox.width),
-                    height: CGFloat(damage.boundingBox.height)
-                ),
-                description: "Detected via Replicate model",
-                industry: .roofing
-            )
-        }
-
-        let metadata = DetectionMetadata(
-            imageId: imageId,
-            processingTimeMs: processingTimeMs,
-            modelVersion: "replicate-v1",
-            apiProvider: "Replicate"
-        )
-
-        return DetectionResult(
-            imageId: imageId,
-            damages: detections,
-            metadata: metadata,
-            overallConfidence: detections.isEmpty ? 0 : detections.reduce(0) { $0 + $1.confidence } / Double(detections.count)
-        )
-    }
-
-    private func createResultFromReplicateMaterials(
-        _ materials: [ReplicateProvider.ReplicateMaterialDetection],
-        imageId: UUID,
-        processingTimeMs: Int
-    ) -> DetectionResult {
-        let detections = materials.map { material in
-            MaterialDetection(
-                materialType: MaterialType(rawValue: material.materialType) ?? .lumber,
-                brand: material.brand,
-                quantity: material.quantity,
-                confidence: material.confidence,
-                boundingBoxes: material.boundingBoxes.map { bbox in
-                    DetectionBoundingBox(
-                        x: CGFloat(bbox.x),
-                        y: CGFloat(bbox.y),
-                        width: CGFloat(bbox.width),
-                        height: CGFloat(bbox.height)
-                    )
-                }
-            )
-        }
-
-        let metadata = DetectionMetadata(
-            imageId: imageId,
-            processingTimeMs: processingTimeMs,
-            modelVersion: "replicate-v1",
-            apiProvider: "Replicate"
-        )
-
-        return DetectionResult(
-            imageId: imageId,
-            materials: detections,
-            metadata: metadata,
-            overallConfidence: detections.isEmpty ? 0 : detections.reduce(0) { $0 + $1.confidence } / Double(detections.count)
-        )
-    }
-
-    private func createResultFromReplicateVolumes(
-        _ volumes: [ReplicateProvider.ReplicateVolumeEstimate],
-        imageId: UUID,
-        processingTimeMs: Int
-    ) -> DetectionResult {
-        let estimates = volumes.map { volume in
-            VolumeEstimate(
-                materialType: MaterialType(rawValue: volume.materialType) ?? .gravel,
-                cubicYards: volume.cubicYards,
-                cubicFeet: volume.cubicFeet,
-                confidence: volume.confidence,
-                boundingBox: DetectionBoundingBox(x: 0.2, y: 0.2, width: 0.4, height: 0.4),
-                referenceObject: volume.referenceObject
-            )
-        }
-
-        let metadata = DetectionMetadata(
-            imageId: imageId,
-            processingTimeMs: processingTimeMs,
-            modelVersion: "replicate-v1",
-            apiProvider: "Replicate"
-        )
-
-        return DetectionResult(
-            imageId: imageId,
-            volumes: estimates,
-            metadata: metadata,
-            overallConfidence: estimates.isEmpty ? 0 : estimates.reduce(0) { $0 + $1.confidence } / Double(estimates.count)
-        )
-    }
+    // MARK: - Backend API Result Conversion (Roboflow)
+    // Detection results now come from backend /photos/analyze endpoint
+    // which uses Roboflow for object detection
 }
 
 // MARK: - Detection Options

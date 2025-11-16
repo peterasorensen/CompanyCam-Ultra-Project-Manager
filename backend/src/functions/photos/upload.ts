@@ -1,6 +1,7 @@
 import { APIGatewayProxyHandler, APIGatewayProxyEvent } from 'aws-lambda';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { LambdaClient, InvokeCommand } from '@aws-sdk/client-lambda';
 import { z } from 'zod';
 import { v4 as uuidv4 } from 'uuid';
 import { db } from '../../db';
@@ -12,12 +13,14 @@ import { config } from '../../utils/config';
 import { Project } from '../../types';
 
 const s3Client = new S3Client({ region: config.aws.region });
+const lambdaClient = new LambdaClient({ region: config.aws.region });
 
 const uploadSchema = z.object({
   projectId: z.string().uuid('Invalid project ID'),
   fileName: z.string().min(1, 'File name is required'),
   fileType: z.string().min(1, 'File type is required'),
   caption: z.string().optional(),
+  autoAnalyze: z.boolean().optional().default(true), // Auto-trigger AI analysis
 });
 
 type UploadInput = z.infer<typeof uploadSchema>;
@@ -47,7 +50,7 @@ export const handler: APIGatewayProxyHandler = async (
       return validationErrorResponse(validation.errors);
     }
 
-    const { projectId, fileName, fileType, caption } = validation.data;
+    const { projectId, fileName, fileType, caption, autoAnalyze } = validation.data;
 
     // Verify project exists and user has access
     const projectResult = await db.query<Project>(
@@ -114,11 +117,38 @@ export const handler: APIGatewayProxyHandler = async (
 
     logger.info('Photo upload URL generated', { photoId, projectId });
 
+    // Optionally trigger AI analysis asynchronously
+    if (autoAnalyze && process.env.ROBOFLOW_API_KEY) {
+      try {
+        const analyzeFunctionName = `${process.env.ENVIRONMENT}-photos-analyze`;
+
+        logger.info('Triggering async AI analysis', { photoId, functionName: analyzeFunctionName });
+
+        // Invoke analyze function asynchronously (fire and forget)
+        const invokeCommand = new InvokeCommand({
+          FunctionName: analyzeFunctionName,
+          InvocationType: 'Event', // Async invocation
+          Payload: JSON.stringify({
+            body: JSON.stringify({ photoId }),
+            requestContext: event.requestContext,
+            headers: event.headers,
+          }),
+        });
+
+        await lambdaClient.send(invokeCommand);
+        logger.info('AI analysis triggered successfully', { photoId });
+      } catch (error) {
+        // Don't fail the upload if AI analysis trigger fails
+        logger.error('Failed to trigger AI analysis', { error, photoId });
+      }
+    }
+
     return successResponse({
       photoId,
       uploadUrl: presignedUrl,
       photoUrl,
       expiresIn: config.aws.s3PresignedUrlExpiry,
+      aiAnalysisQueued: autoAnalyze && !!process.env.ROBOFLOW_API_KEY,
     });
   } catch (error) {
     logger.error('Photo upload error', error);

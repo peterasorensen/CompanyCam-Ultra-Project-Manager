@@ -15,6 +15,9 @@ struct APIProject: Codable, Identifiable {
     let description: String?
     let industry: String
     let address: String?
+    let clientName: String?
+    let clientEmail: String?
+    let clientPhone: String?
     let status: APIProjectStatus
     let createdAt: Date
     let updatedAt: Date

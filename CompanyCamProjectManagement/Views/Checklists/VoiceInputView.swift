@@ -23,14 +23,32 @@ struct VoiceInputView: View {
 
                 // Waveform visualization
                 if voiceRecorder.isRecording {
-                    WaveformView(audioLevel: voiceRecorder.audioLevel)
-                        .frame(height: 200)
-                        .padding()
+                    VStack(spacing: 20) {
+                        WaveformView(audioLevel: voiceRecorder.audioLevel)
+                            .frame(height: 200)
+                            .padding(.horizontal)
+
+                        // Audio level indicator
+                        HStack(spacing: 4) {
+                            ForEach(0..<40, id: \.self) { index in
+                                Circle()
+                                    .fill(Color.blue.opacity(Double(index) < Double(voiceRecorder.audioLevel * 40) ? 0.8 : 0.2))
+                                    .frame(width: 4, height: 4)
+                            }
+                        }
+                        .padding(.horizontal)
+                    }
                 } else {
-                    Image(systemName: "waveform")
-                        .font(.system(size: 100))
-                        .foregroundColor(.blue.opacity(0.3))
-                        .padding()
+                    VStack(spacing: 16) {
+                        Image(systemName: "waveform")
+                            .font(.system(size: 100))
+                            .foregroundColor(.blue.opacity(0.3))
+
+                        Text("Ready to record")
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                    }
+                    .padding()
                 }
 
                 // Status text
@@ -272,41 +290,92 @@ struct CommandPreviewView: View {
     }
 }
 
+/// Live audio waveform visualization that reacts to real-time microphone input
+///
+/// This view creates a modern, animated waveform similar to iOS Voice Memos app.
+/// It uses AVAudioRecorder's metering capabilities to get actual audio levels
+/// from the microphone and displays them as animated vertical bars.
+///
+/// Features:
+/// - 60 animated vertical bars with smooth spring animations
+/// - Center-weighted visualization (center bars are taller)
+/// - Organic randomness for natural appearance
+/// - Real-time response to actual microphone input levels
+/// - Gradient fill for modern look
 struct WaveformView: View {
     let audioLevel: Float
-    @State private var animationPhase = 0.0
+    @State private var barHeights: [CGFloat] = Array(repeating: 4, count: 60)
+    private let numberOfBars = 60
+    private let maxBarHeight: CGFloat = 180
+    private let minBarHeight: CGFloat = 4
 
     var body: some View {
-        HStack(spacing: 4) {
-            ForEach(0..<50, id: \.self) { index in
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(Color.blue)
-                    .frame(width: 3)
-                    .frame(height: barHeight(for: index))
-                    .animation(
-                        .easeInOut(duration: 0.3)
-                        .repeatForever(autoreverses: true)
-                        .delay(Double(index) * 0.02),
-                        value: audioLevel
-                    )
+        GeometryReader { geometry in
+            HStack(spacing: 3) {
+                ForEach(0..<numberOfBars, id: \.self) { index in
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                gradient: Gradient(colors: [
+                                    Color.blue.opacity(0.8),
+                                    Color.blue
+                                ]),
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .frame(width: max(2, (geometry.size.width - CGFloat(numberOfBars) * 3) / CGFloat(numberOfBars)))
+                        .frame(height: barHeights[index])
+                        .animation(.spring(response: 0.15, dampingFraction: 0.6), value: barHeights[index])
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .onAppear {
-            animationPhase = 1.0
+        .onChange(of: audioLevel) { oldValue, newValue in
+            updateWaveform(with: newValue)
         }
     }
 
-    private func barHeight(for index: Int) -> CGFloat {
-        let baseHeight = CGFloat(audioLevel) * 100
-        let variation = sin(Double(index) * 0.2 + animationPhase) * 30
-        return max(10, baseHeight + variation)
+    private func updateWaveform(with level: Float) {
+        let normalizedLevel = CGFloat(max(0.0, min(1.0, level)))
+
+        // Create organic, reactive waveform bars
+        var newHeights: [CGFloat] = []
+
+        for i in 0..<numberOfBars {
+            // Center bars are taller, edges are shorter (natural waveform look)
+            let centerDistance = abs(Double(i) - Double(numberOfBars) / 2.0) / Double(numberOfBars / 2)
+            let centerMultiplier = 1.0 - (centerDistance * 0.4)
+
+            // Add some randomness for organic look
+            let randomVariation = CGFloat.random(in: 0.8...1.2)
+
+            // Calculate height based on audio level, position, and randomness
+            let targetHeight = minBarHeight + (maxBarHeight * normalizedLevel * CGFloat(centerMultiplier) * randomVariation)
+
+            // Smooth transition from previous height
+            let currentHeight = barHeights[i]
+            let smoothedHeight = currentHeight * 0.3 + targetHeight * 0.7
+
+            newHeights.append(max(minBarHeight, min(maxBarHeight, smoothedHeight)))
+        }
+
+        barHeights = newHeights
     }
 }
 
+/// Voice recorder with live audio level monitoring
+///
+/// This class handles audio recording with real-time metering capabilities.
+/// It uses AVAudioRecorder with metering enabled to capture actual microphone
+/// input levels, which are published for UI visualization.
+///
+/// The audio levels are sampled at 20Hz (every 0.05 seconds) and converted from
+/// decibel values to normalized 0.0-1.0 range for smooth visualization.
 class VoiceRecorder: NSObject, ObservableObject {
     @Published var isRecording = false
     @Published var isProcessing = false
-    @Published var audioLevel: Float = 0.3
+    @Published var audioLevel: Float = 0.05
 
     private var audioRecorder: AVAudioRecorder?
     private var recordingURL: URL?
@@ -374,14 +443,30 @@ class VoiceRecorder: NSObject, ObservableObject {
     }
 
     private func startLevelMonitoring() {
-        levelTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+        levelTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             guard let self = self, let recorder = self.audioRecorder else { return }
+
+            // Update meters to get current audio levels
             recorder.updateMeters()
-            let level = recorder.averagePower(forChannel: 0)
-            let normalizedLevel = (level + 50) / 50 // Normalize to 0-1 range
+
+            // Get average power in decibels (typically ranges from -160 to 0)
+            let averagePower = recorder.averagePower(forChannel: 0)
+
+            // Get peak power for more responsive feedback
+            let peakPower = recorder.peakPower(forChannel: 0)
+
+            // Use peak power for more responsive waveform
+            // Convert from decibels to linear scale
+            // dB range is typically -60 (quiet) to 0 (loud)
+            let minDb: Float = -60.0
+            let normalizedLevel = max(0.0, (peakPower - minDb) / (0.0 - minDb))
+
+            // Apply some smoothing and boost for better visual effect
+            let boostedLevel = pow(normalizedLevel, 0.5) // Square root for better visual response
 
             DispatchQueue.main.async {
-                self.audioLevel = max(0.1, min(1.0, normalizedLevel))
+                // Keep a minimum level for visual feedback
+                self.audioLevel = max(0.05, min(1.0, boostedLevel))
             }
         }
     }
@@ -477,6 +562,67 @@ struct CreateChecklistView: View {
 
         project.checklists.append(checklist)
         dismiss()
+    }
+}
+
+/// Alternative circular waveform visualization
+///
+/// This provides an alternative modern visualization style using concentric circles
+/// that pulse and scale based on real-time microphone input levels.
+///
+/// Features:
+/// - 5 concentric circles with gradient strokes
+/// - Scales and pulses based on audio level
+/// - Smooth spring animations
+/// - Gentle rotation animation for visual interest
+/// - Center microphone icon that scales with audio
+///
+/// This can be used as an alternative to WaveformView for different UI styles.
+struct CircularWaveformView: View {
+    let audioLevel: Float
+    @State private var rotation: Double = 0
+    private let numberOfCircles = 5
+
+    var body: some View {
+        ZStack {
+            ForEach(0..<numberOfCircles, id: \.self) { index in
+                Circle()
+                    .stroke(
+                        LinearGradient(
+                            gradient: Gradient(colors: [
+                                Color.blue.opacity(0.3),
+                                Color.blue.opacity(0.1)
+                            ]),
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 3
+                    )
+                    .frame(width: circleSize(for: index), height: circleSize(for: index))
+                    .scaleEffect(1 + (CGFloat(audioLevel) * 0.2 * CGFloat(index + 1) / CGFloat(numberOfCircles)))
+                    .opacity(0.8 - (Double(index) * 0.15))
+                    .animation(.spring(response: 0.3, dampingFraction: 0.6), value: audioLevel)
+            }
+
+            // Center microphone icon
+            Image(systemName: "mic.fill")
+                .font(.system(size: 40))
+                .foregroundColor(.blue)
+                .scaleEffect(1 + CGFloat(audioLevel) * 0.3)
+                .animation(.spring(response: 0.2, dampingFraction: 0.5), value: audioLevel)
+        }
+        .rotationEffect(.degrees(rotation))
+        .onAppear {
+            withAnimation(.linear(duration: 20).repeatForever(autoreverses: false)) {
+                rotation = 360
+            }
+        }
+    }
+
+    private func circleSize(for index: Int) -> CGFloat {
+        let baseSize: CGFloat = 60
+        let increment: CGFloat = 30
+        return baseSize + (CGFloat(index) * increment)
     }
 }
 

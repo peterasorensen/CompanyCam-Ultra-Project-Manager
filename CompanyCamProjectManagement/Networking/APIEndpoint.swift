@@ -74,6 +74,7 @@ enum APIEndpoint {
 
     // MARK: - WebSocket
     case webSocketURL
+    case realtimeVoiceWebSocket
 
     // MARK: - Custom
     case custom(path: String)
@@ -145,6 +146,7 @@ enum APIEndpoint {
 
         // WebSocket
         case .webSocketURL: return "/ws"
+        case .realtimeVoiceWebSocket: return "/realtime-voice"
 
         // Custom
         case .custom(let path): return path

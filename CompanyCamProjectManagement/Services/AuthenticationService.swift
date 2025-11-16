@@ -97,13 +97,15 @@ class AuthenticationService: ObservableObject {
     func checkAuthenticationStatus() {
         if let accessToken = getTokenFromKeychain(key: accessTokenKey),
            !accessToken.isEmpty {
-            isAuthenticated = true
-            Task {
-                await loadUserProfile()
+            Task { @MainActor in
+                self.isAuthenticated = true
+                await self.loadUserProfile()
             }
         } else {
-            isAuthenticated = false
-            currentUser = nil
+            Task { @MainActor in
+                self.isAuthenticated = false
+                self.currentUser = nil
+            }
         }
     }
 
@@ -176,7 +178,7 @@ class AuthenticationService: ObservableObject {
     // MARK: - Sign In
 
     func signIn(email: String, password: String) async throws {
-        // Call Cognito InitiateAuth API directly
+        // Use Cognito InitiateAuth
         let cognitoEndpoint = "https://cognito-idp.\(region).amazonaws.com/"
         let url = URL(string: cognitoEndpoint)!
         var request = URLRequest(url: url)
@@ -185,8 +187,8 @@ class AuthenticationService: ObservableObject {
         request.setValue("AWSCognitoIdentityProviderService.InitiateAuth", forHTTPHeaderField: "X-Amz-Target")
 
         let body: [String: Any] = [
-            "AuthFlow": "USER_PASSWORD_AUTH",
             "ClientId": clientId,
+            "AuthFlow": "USER_PASSWORD_AUTH",
             "AuthParameters": [
                 "USERNAME": email,
                 "PASSWORD": password
@@ -206,10 +208,10 @@ class AuthenticationService: ObservableObject {
                 if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                    let authResult = json["AuthenticationResult"] as? [String: Any],
                    let accessToken = authResult["AccessToken"] as? String,
-                   let refreshToken = authResult["RefreshToken"] as? String,
-                   let idToken = authResult["IdToken"] as? String {
+                   let idToken = authResult["IdToken"] as? String,
+                   let refreshToken = authResult["RefreshToken"] as? String {
 
-                    // Store tokens in keychain
+                    // Store Cognito tokens in keychain
                     saveTokenToKeychain(token: accessToken, key: accessTokenKey)
                     saveTokenToKeychain(token: refreshToken, key: refreshTokenKey)
                     saveTokenToKeychain(token: idToken, key: idTokenKey)
@@ -226,14 +228,12 @@ class AuthenticationService: ObservableObject {
                 // Parse Cognito error response
                 if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                    let type = json["__type"] as? String {
-                    if type.contains("UserNotConfirmedException") {
+                    if type.contains("NotAuthorizedException") || type.contains("UserNotFoundException") {
+                        throw AuthError.invalidCredentials
+                    } else if type.contains("UserNotConfirmedException") {
                         throw AuthError.userNotConfirmed
-                    } else if type.contains("NotAuthorizedException") {
-                        throw AuthError.invalidCredentials
-                    } else if type.contains("UserNotFoundException") {
-                        throw AuthError.invalidCredentials
                     }
-                    let message = json["message"] as? String ?? "Sign in failed"
+                    let message = json["message"] as? String ?? "Authentication failed"
                     throw AuthError.unknown(message)
                 }
                 throw AuthError.invalidResponse
@@ -343,8 +343,10 @@ class AuthenticationService: ObservableObject {
         deleteTokenFromKeychain(key: refreshTokenKey)
         deleteTokenFromKeychain(key: idTokenKey)
 
-        isAuthenticated = false
-        currentUser = nil
+        Task { @MainActor in
+            self.isAuthenticated = false
+            self.currentUser = nil
+        }
     }
 
     // MARK: - Token Refresh
@@ -354,13 +356,20 @@ class AuthenticationService: ObservableObject {
             throw AuthError.missingTokens
         }
 
-        let url = URL(string: "\(baseURL)/auth/refresh")!
+        // Use Cognito InitiateAuth with REFRESH_TOKEN_AUTH
+        let cognitoEndpoint = "https://cognito-idp.\(region).amazonaws.com/"
+        let url = URL(string: cognitoEndpoint)!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/x-amz-json-1.1", forHTTPHeaderField: "Content-Type")
+        request.setValue("AWSCognitoIdentityProviderService.InitiateAuth", forHTTPHeaderField: "X-Amz-Target")
 
         let body: [String: Any] = [
-            "refreshToken": refreshToken
+            "ClientId": clientId,
+            "AuthFlow": "REFRESH_TOKEN_AUTH",
+            "AuthParameters": [
+                "REFRESH_TOKEN": refreshToken
+            ]
         ]
 
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -380,14 +389,30 @@ class AuthenticationService: ObservableObject {
 
                     saveTokenToKeychain(token: accessToken, key: accessTokenKey)
                     saveTokenToKeychain(token: idToken, key: idTokenKey)
+                    // Keep existing refresh token
 
                     await MainActor.run {
                         self.isAuthenticated = true
                     }
+
+                    await loadUserProfile()
+                } else {
+                    throw AuthError.missingTokens
                 }
             } else {
+                // Parse Cognito error response
+                if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let type = json["__type"] as? String {
+                    if type.contains("NotAuthorizedException") {
+                        throw AuthError.expiredToken
+                    }
+                    let message = json["message"] as? String ?? "Token refresh failed"
+                    throw AuthError.unknown(message)
+                }
                 throw AuthError.expiredToken
             }
+        } catch let error as AuthError {
+            throw error
         } catch {
             throw AuthError.networkError(error)
         }

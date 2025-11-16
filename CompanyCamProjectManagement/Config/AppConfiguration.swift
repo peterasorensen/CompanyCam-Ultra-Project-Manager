@@ -10,7 +10,7 @@ import Foundation
 struct AppConfiguration {
     // API Keys - Injected at build time from environment variables or Config.xcconfig
     static let openAIAPIKey: String = ProcessInfo.processInfo.environment["OPENAI_API_KEY"] ?? ""
-    static let replicateAPIKey: String = ProcessInfo.processInfo.environment["REPLICATE_API_KEY"] ?? ""
+    static let roboflowAPIKey: String = ProcessInfo.processInfo.environment["ROBOFLOW_API_KEY"] ?? ""
 
     // Backend configuration
     static let backendBaseURL: String = {
@@ -48,22 +48,21 @@ struct AppConfiguration {
         !openAIAPIKey.isEmpty
     }
 
-    static var hasReplicate: Bool {
-        !replicateAPIKey.isEmpty
+    static var hasRoboflow: Bool {
+        !roboflowAPIKey.isEmpty
     }
 
-    // Validate configuration - throws error if required AI keys are missing
+    // Validate configuration - Note: AI keys are optional, backend handles detection
     static func validate() -> [String] {
-        var errors: [String] = []
+        var warnings: [String] = []
 
         if openAIAPIKey.isEmpty {
-            errors.append("OpenAI API key not configured")
+            warnings.append("OpenAI API key not configured (used for voice features)")
         }
 
-        if replicateAPIKey.isEmpty {
-            errors.append("Replicate API key not configured")
-        }
+        // Roboflow is handled by backend, not required on client
+        // Photo analysis will use backend API instead
 
-        return errors
+        return warnings
     }
 }

@@ -160,7 +160,10 @@ extension APIProject {
         self.name = project.name
         self.description = project.descriptionText.isEmpty ? nil : project.descriptionText
         self.industry = project.industry
-        self.address = nil // Will be converted from string
+        self.address = project.address.isEmpty ? nil : project.address
+        self.clientName = project.clientName.isEmpty ? nil : project.clientName
+        self.clientEmail = project.clientEmail.isEmpty ? nil : project.clientEmail
+        self.clientPhone = project.clientPhone.isEmpty ? nil : project.clientPhone
         self.status = APIProjectStatus(rawValue: project.status.rawValue.lowercased()) ?? .active
         self.createdAt = project.createdDate
         self.updatedAt = project.createdDate

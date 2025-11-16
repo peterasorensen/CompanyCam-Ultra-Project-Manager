@@ -83,3 +83,52 @@ export interface APIResponse<T = any> {
     total?: number;
   };
 }
+
+export interface WebSocketConnection {
+  connectionId: string;
+  userId: string;
+  connectedAt: Date;
+  openaiSessionId?: string;
+}
+
+export interface AudioChunkMessage {
+  action: 'sendAudio';
+  data: {
+    audio: string; // base64 encoded audio
+    sampleRate?: number;
+  };
+}
+
+export interface TranscriptionDeltaMessage {
+  type: 'transcription.delta';
+  data: {
+    delta: string;
+    itemId: string;
+  };
+}
+
+export interface StructuredOutputMessage {
+  type: 'structured.output';
+  data: {
+    projectName?: string;
+    description?: string;
+    industry?: string;
+    address?: string;
+    budget?: number;
+    startDate?: string;
+  };
+}
+
+export interface ErrorMessage {
+  type: 'error';
+  data: {
+    message: string;
+    code: string;
+  };
+}
+
+export type WebSocketMessage =
+  | AudioChunkMessage
+  | TranscriptionDeltaMessage
+  | StructuredOutputMessage
+  | ErrorMessage;

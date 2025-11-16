@@ -26,9 +26,14 @@ export const handler: APIGatewayProxyHandler = async (
     }
 
     const body = JSON.parse(event.body || '{}');
-    const { audioData } = body;
+    logger.info('Request body keys', { keys: Object.keys(body) });
+    logger.info('Request body sample', { bodyPreview: JSON.stringify(body).substring(0, 200) });
+
+    // Accept multiple field name variations (iOS sends audio_data due to convertToSnakeCase)
+    const audioData = body.audio_data || body.audioData || body.audio || body.audioChunk || body.chunk || body.data;
 
     if (!audioData) {
+      logger.error('Missing audio field', { bodyKeys: Object.keys(body), bodySample: JSON.stringify(body).substring(0, 500) });
       return errorResponse('Audio data is required', 400, 'MISSING_AUDIO');
     }
 
@@ -43,43 +48,59 @@ export const handler: APIGatewayProxyHandler = async (
     const tempFile = path.join('/tmp', `audio-${Date.now()}.m4a`);
     fs.writeFileSync(tempFile, audioBuffer);
 
-    // Transcribe audio using GPT-4o-mini for transcription
+    // Transcribe audio using Whisper
     const transcription = await openai.audio.transcriptions.create({
       file: fs.createReadStream(tempFile),
-      model: 'gpt-4o-mini-transcribe',
+      model: 'gpt-4o-mini-transcription',
     });
 
     logger.info('Transcription complete', { text: transcription.text });
 
-    // Parse the transcription with GPT-4o-mini
-    const completion = await openai.chat.completions.create({
+    // Parse the transcription with GPT-4o-mini using structured outputs
+    const completion = await openai.beta.chat.completions.parse({
       model: 'gpt-4o-mini',
       messages: [
         {
           role: 'system',
           content: `You are a helpful assistant that extracts project information from voice messages.
-Extract the following fields if mentioned:
-- name: Project name
-- description: Project description
-- industry: Industry type (e.g., Roofing, Landscaping, HVAC, Plumbing, Electrical, Painting, Concrete, General Contracting)
-- address: Project address
-- clientName: Client name
-- clientEmail: Client email
-- clientPhone: Client phone number
-- budget: Estimated budget (as a number)
-
-Return ONLY a JSON object with these fields. Use null for missing fields.`,
+Extract the following fields if mentioned in the transcription.
+Industry must be one of: Roofing, Landscaping, HVAC, Plumbing, Electrical, Painting, Concrete, General Contracting, Other.
+Use null for fields that are not mentioned.`,
         },
         {
           role: 'user',
           content: transcription.text,
         },
       ],
-      response_format: { type: 'json_object' },
+      response_format: {
+        type: 'json_schema',
+        json_schema: {
+          name: 'project_form',
+          strict: true,
+          schema: {
+            type: 'object',
+            properties: {
+              name: { type: ['string', 'null'] },
+              description: { type: ['string', 'null'] },
+              industry: {
+                type: ['string', 'null'],
+                enum: ['Roofing', 'Landscaping', 'HVAC', 'Plumbing', 'Electrical', 'Painting', 'Concrete', 'General Contracting', 'Other', null]
+              },
+              address: { type: ['string', 'null'] },
+              clientName: { type: ['string', 'null'] },
+              clientEmail: { type: ['string', 'null'] },
+              clientPhone: { type: ['string', 'null'] },
+              budget: { type: ['number', 'null'] }
+            },
+            required: ['name', 'description', 'industry', 'address', 'clientName', 'clientEmail', 'clientPhone', 'budget'],
+            additionalProperties: false
+          }
+        }
+      },
       temperature: 0.3,
     });
 
-    const result = JSON.parse(completion.choices[0].message.content || '{}');
+    const result = completion.choices[0].message.parsed;
 
     // Clean up temp file
     try {

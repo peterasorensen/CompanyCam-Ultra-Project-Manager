@@ -8,9 +8,11 @@ import * as apigateway from 'aws-cdk-lib/aws-apigateway';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import { Construct } from 'constructs';
 import * as path from 'path';
+import { RelayServerStack } from './relay-server-stack';
 
 export interface SimpleStackProps extends cdk.StackProps {
   config: any;
@@ -167,6 +169,13 @@ export class SimpleStack extends cdk.Stack {
     // Grant secrets access
     dbSecret.grantRead(lambdaRole);
 
+    // Grant Lambda invoke permissions (for upload triggering analyze)
+    lambdaRole.addToPrincipalPolicy(new iam.PolicyStatement({
+      effect: iam.Effect.ALLOW,
+      actions: ['lambda:InvokeFunction'],
+      resources: [`arn:aws:lambda:${this.region}:${this.account}:function:${config.environment}-photos-analyze`],
+    }));
+
     // Common Lambda environment
     const lambdaEnvironment = {
       ENVIRONMENT: config.environment,
@@ -191,12 +200,13 @@ export class SimpleStack extends cdk.Stack {
       bundling: {
         externalModules: [
           'aws-sdk',
-          '@aws-sdk/*',
-          'pg-native',
-          '@mapbox/node-pre-gyp',
-          'mock-aws-s3',
-          'nock',
+          'pg-native', // Optional C++ addon, not needed
+          'mock-aws-s3', // Test dependency, not needed at runtime
+          'nock', // Test dependency, not needed at runtime
         ],
+        loader: {
+          '.html': 'text', // Handle HTML files as text
+        },
       },
     };
 
@@ -290,6 +300,41 @@ export class SimpleStack extends cdk.Stack {
       },
     });
 
+    const voiceParseProjectFormChunkFunction = new nodejs.NodejsFunction(this, 'VoiceParseProjectFormChunk', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-voice-parse-project-form-chunk`,
+      entry: path.join(__dirname, '../../src/functions/voice/parse-project-form-chunk.ts'),
+      timeout: cdk.Duration.seconds(30), // Shorter timeout for chunks
+      environment: {
+        ...commonLambdaProps.environment,
+        OPENAI_API_KEY: process.env.OPENAI_API_KEY || '',
+      },
+    });
+
+    const voiceCreateRealtimeSessionFunction = new nodejs.NodejsFunction(this, 'VoiceCreateRealtimeSession', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-voice-create-realtime-session`,
+      entry: path.join(__dirname, '../../src/functions/voice/create-realtime-session.ts'),
+      timeout: cdk.Duration.seconds(30),
+      environment: {
+        ...commonLambdaProps.environment,
+        OPENAI_API_KEY: process.env.OPENAI_API_KEY || '',
+      },
+    });
+
+    const photosAnalyzeFunction = new nodejs.NodejsFunction(this, 'PhotosAnalyze', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-photos-analyze`,
+      entry: path.join(__dirname, '../../src/functions/photos/analyze.ts'),
+      timeout: cdk.Duration.seconds(60), // Longer timeout for AI analysis
+      memorySize: 1024, // More memory for image processing
+      environment: {
+        ...commonLambdaProps.environment,
+        ROBOFLOW_API_KEY: process.env.ROBOFLOW_API_KEY || '',
+        ROBOFLOW_MODEL_ID: process.env.ROBOFLOW_MODEL_ID || 'construction-safety-gsnvb/1',
+      },
+    });
+
     // ========================================
     // API GATEWAY - Simple REST API
     // ========================================
@@ -339,6 +384,10 @@ export class SimpleStack extends cdk.Stack {
       authorizer,
       authorizationType: apigateway.AuthorizationType.COGNITO,
     });
+    photos.addResource('analyze').addMethod('POST', new apigateway.LambdaIntegration(photosAnalyzeFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
     photos.addResource('{id}').addMethod('GET', new apigateway.LambdaIntegration(photosGetFunction), {
       authorizer,
       authorizationType: apigateway.AuthorizationType.COGNITO,
@@ -356,6 +405,14 @@ export class SimpleStack extends cdk.Stack {
 
     const voice = api.root.addResource('voice');
     voice.addResource('parse-project-form').addMethod('POST', new apigateway.LambdaIntegration(voiceParseProjectFormFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
+    voice.addResource('parse-project-form-chunk').addMethod('POST', new apigateway.LambdaIntegration(voiceParseProjectFormChunkFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
+    voice.addResource('create-realtime-session').addMethod('POST', new apigateway.LambdaIntegration(voiceCreateRealtimeSessionFunction), {
       authorizer,
       authorizationType: apigateway.AuthorizationType.COGNITO,
     });
@@ -392,5 +449,21 @@ export class SimpleStack extends cdk.Stack {
       value: photosBucket.bucketName,
       description: 'Photos S3 bucket',
     });
+
+    // ========================================
+    // RELAY SERVER - WebSocket proxy to OpenAI Realtime API
+    // ========================================
+    const relayServer = new RelayServerStack(this, 'RelayServer', {
+      environment: config.environment,
+      vpc,
+    });
+
+    new cdk.CfnOutput(this, 'RelayServerUrl', {
+      value: relayServer.serviceUrl,
+      description: 'WebSocket Relay Server URL for OpenAI Realtime API',
+    });
+
+    // WebSocket functionality has been moved to the Fargate relay server
+    // See RelayServerStack for the ECS-based WebSocket relay
   }
 }

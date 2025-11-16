@@ -2,7 +2,7 @@
 //  VoiceService.swift
 //  CompanyCamProjectManagement
 //
-//  Service for processing voice commands with GPT-4o-mini
+//  Service for processing voice commands with GPT-4o-mini (streaming support)
 //
 
 import Foundation
@@ -22,6 +22,7 @@ actor VoiceService {
     static let shared = VoiceService()
 
     private let apiClient = APIClient.shared
+    private var accumulatedTranscription = ""
 
     private init() {}
 
@@ -63,5 +64,45 @@ actor VoiceService {
 
         print("✅ Voice processing complete")
         return response.data
+    }
+
+    // Stream audio chunk and get incremental updates
+    func parseProjectFormChunk(audioData: Data, onUpdate: @escaping (VoiceProjectFormResult) -> Void) async throws {
+        print("🎤 Processing audio chunk with GPT-4o-mini...")
+        print("🎤 Chunk size: \(audioData.count) bytes")
+
+        let base64Audio = audioData.base64EncodedString()
+        print("🎤 Base64 chunk length: \(base64Audio.count) characters")
+
+        let endpoint = APIEndpoint.custom(path: "/voice/parse-project-form-chunk")
+
+        // Use custom encoding to keep camelCase field name
+        struct ChunkRequestWrapper: Encodable {
+            let audioData: String
+
+            func encode(to encoder: Encoder) throws {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                try container.encode(audioData, forKey: .audioData)
+            }
+
+            enum CodingKeys: String, CodingKey {
+                case audioData = "audioData"  // Keep as camelCase, not snake_case
+            }
+        }
+
+        let request = ChunkRequestWrapper(audioData: base64Audio)
+
+        struct Response: Codable {
+            let data: VoiceProjectFormResult
+        }
+
+        let response: Response = try await apiClient.request(
+            endpoint,
+            method: .post,
+            body: request
+        )
+
+        print("✅ Chunk processed")
+        onUpdate(response.data)
     }
 }

@@ -41,7 +41,7 @@ class AppCoordinator: ObservableObject {
 
         self.photoVideoService = PhotoVideoAnalysisService(
             openAIAPIKey: AppConfiguration.openAIAPIKey,
-            replicateAPIKey: AppConfiguration.replicateAPIKey
+            roboflowAPIKey: AppConfiguration.roboflowAPIKey
         )
 
         self.checklistService = ChecklistService(
