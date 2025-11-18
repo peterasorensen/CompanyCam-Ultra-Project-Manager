@@ -15,17 +15,39 @@ struct CompanyCamProjectManagementApp: App {
 
     var sharedModelContainer: ModelContainer = {
         let schema = Schema([
+            Project.self,
+            Photo.self,
             Checklist.self,
             ChecklistItem.self,
             ChecklistTemplate.self,
             TemplateItem.self,
-            MediaAttachment.self
+            MediaAttachment.self,
+            DetectedObject.self,
+            BoundingBox.self,
+            PhotoAnnotation.self,
+            CGPointData.self
         ])
-        let modelConfiguration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
+        let modelConfiguration = ModelConfiguration(
+            schema: schema,
+            isStoredInMemoryOnly: false,
+            allowsSave: true
+        )
 
         do {
-            return try ModelContainer(for: schema, configurations: [modelConfiguration])
+            let container = try ModelContainer(for: schema, configurations: [modelConfiguration])
+            print("✅ ModelContainer created successfully")
+            return container
         } catch {
+            print("❌ ModelContainer creation failed: \(error)")
+            print("Error details: \(error.localizedDescription)")
+
+            // Try to provide more helpful error information
+            if let nsError = error as NSError? {
+                print("Error domain: \(nsError.domain)")
+                print("Error code: \(nsError.code)")
+                print("Error userInfo: \(nsError.userInfo)")
+            }
+
             fatalError("Could not create ModelContainer: \(error)")
         }
     }()
@@ -33,11 +55,17 @@ struct CompanyCamProjectManagementApp: App {
     init() {
         let container = {
             let schema = Schema([
+                Project.self,
+                Photo.self,
                 Checklist.self,
                 ChecklistItem.self,
                 ChecklistTemplate.self,
                 TemplateItem.self,
-                MediaAttachment.self
+                MediaAttachment.self,
+                DetectedObject.self,
+                BoundingBox.self,
+                PhotoAnnotation.self,
+                CGPointData.self
             ])
             let modelConfiguration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
 

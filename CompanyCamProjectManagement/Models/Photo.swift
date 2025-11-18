@@ -23,6 +23,13 @@ final class Photo {
     var estimatedQuantity: Int?
     var notes: String
 
+    // Backend photo URLs and inference data
+    var originalImageUrl: String?
+    var inferenceImageUrl: String?
+    var inferenceDataJSON: String? // Stores JSON string of predictions
+    var modelVersion: String?
+    var backendPhotoId: String? // ID from backend database
+
     init(
         id: UUID = UUID(),
         imageName: String,
@@ -35,7 +42,12 @@ final class Photo {
         damageDetected: Bool = false,
         materialType: String? = nil,
         estimatedQuantity: Int? = nil,
-        notes: String = ""
+        notes: String = "",
+        originalImageUrl: String? = nil,
+        inferenceImageUrl: String? = nil,
+        inferenceDataJSON: String? = nil,
+        modelVersion: String? = nil,
+        backendPhotoId: String? = nil
     ) {
         self.id = id
         self.imageName = imageName
@@ -49,6 +61,46 @@ final class Photo {
         self.materialType = materialType
         self.estimatedQuantity = estimatedQuantity
         self.notes = notes
+        self.originalImageUrl = originalImageUrl
+        self.inferenceImageUrl = inferenceImageUrl
+        self.inferenceDataJSON = inferenceDataJSON
+        self.modelVersion = modelVersion
+        self.backendPhotoId = backendPhotoId
+    }
+
+    // Helper computed property to decode inference data
+    var inferenceData: InferenceData? {
+        guard let jsonString = inferenceDataJSON,
+              let data = jsonString.data(using: .utf8) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(InferenceData.self, from: data)
+    }
+}
+
+// Inference data structure
+struct InferenceData: Codable {
+    let predictions: [Prediction]
+    let tags: [String]
+    let imageSize: ImageSize?
+    let predictionCount: Int
+
+    struct Prediction: Codable {
+        let `class`: String
+        let confidence: Double
+        let bbox: BBox
+
+        struct BBox: Codable {
+            let x: Double
+            let y: Double
+            let width: Double
+            let height: Double
+        }
+    }
+
+    struct ImageSize: Codable {
+        let width: Int
+        let height: Int
     }
 }
 

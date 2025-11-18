@@ -17,8 +17,13 @@ final class Project {
     var address: String
     var createdDate: Date
     var status: ProjectStatus
+
+    @Relationship(deleteRule: .cascade)
     var photos: [Photo]
+
+    @Relationship(deleteRule: .cascade)
     var checklists: [Checklist]
+
     var estimatedValue: Double
     var clientName: String
     var clientPhone: String

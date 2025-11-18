@@ -20,6 +20,7 @@ final class Checklist {
     var updatedAt: Date
     var createdBy: String
     var isArchived: Bool
+    var isDefault: Bool = false  // True if this is the project's default checklist
     var totalItems: Int
     var completedItems: Int
     var progressPercentage: Double
@@ -34,7 +35,8 @@ final class Checklist {
         description: String? = nil,
         industry: Industry,
         templateId: UUID? = nil,
-        createdBy: String
+        createdBy: String,
+        isDefault: Bool = false
     ) {
         self.id = id
         self.projectId = projectId
@@ -46,6 +48,7 @@ final class Checklist {
         self.updatedAt = Date()
         self.createdBy = createdBy
         self.isArchived = false
+        self.isDefault = isDefault
         self.items = []
         self.totalItems = 0
         self.completedItems = 0

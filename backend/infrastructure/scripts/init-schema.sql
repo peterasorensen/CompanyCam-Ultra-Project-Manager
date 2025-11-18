@@ -46,7 +46,12 @@ CREATE TABLE IF NOT EXISTS photos (
     uploaded_by UUID REFERENCES users(id),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    deleted_at TIMESTAMP WITH TIME ZONE
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    -- ML Inference fields
+    original_image_url TEXT,
+    inference_image_url TEXT,
+    inference_data JSONB DEFAULT '{}',
+    model_version TEXT
 );
 
 -- Checklists table
@@ -89,6 +94,8 @@ CREATE INDEX IF NOT EXISTS idx_projects_deleted ON projects(deleted_at);
 
 CREATE INDEX IF NOT EXISTS idx_photos_project ON photos(project_id);
 CREATE INDEX IF NOT EXISTS idx_photos_deleted ON photos(deleted_at);
+CREATE INDEX IF NOT EXISTS idx_photos_model_version ON photos(model_version);
+CREATE INDEX IF NOT EXISTS idx_photos_inference_data ON photos USING GIN (inference_data);
 
 CREATE INDEX IF NOT EXISTS idx_checklists_project ON checklists(project_id);
 CREATE INDEX IF NOT EXISTS idx_checklists_deleted ON checklists(deleted_at);

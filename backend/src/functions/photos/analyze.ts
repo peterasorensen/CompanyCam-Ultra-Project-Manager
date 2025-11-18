@@ -75,7 +75,7 @@ export const handler: APIGatewayProxyHandler = async (
 
     // Check if Roboflow API key is configured
     const roboflowApiKey = process.env.ROBOFLOW_API_KEY;
-    const roboflowModelId = process.env.ROBOFLOW_MODEL_ID || 'construction-safety-gsnvb/1';
+    const roboflowModelId = process.env.ROBOFLOW_MODEL_ID || 'ultra-roof-damage-detector-ipf3o/6';
 
     if (!roboflowApiKey) {
       logger.error('Roboflow API key not configured');

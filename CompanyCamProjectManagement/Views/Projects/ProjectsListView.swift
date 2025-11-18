@@ -205,29 +205,36 @@ struct ProjectsListView: View {
     }
 
     private func loadProjectsFromAPI() async {
-        guard !isLoadingFromAPI else { return }
-
-        // Only load if user is authenticated
-        guard AuthenticationService.shared.isAuthenticated else {
-            print("Skipping API load - user not authenticated")
+        guard !isLoadingFromAPI else {
+            print("⏳ Already loading from API, skipping...")
             return
         }
 
+        // Only load if user is authenticated
+        guard AuthenticationService.shared.isAuthenticated else {
+            print("⚠️ Skipping API load - user not authenticated")
+            return
+        }
+
+        print("📡 Starting to load projects from API...")
         isLoadingFromAPI = true
         apiLoadError = nil
 
         do {
             let apiProjects = try await ProjectService.shared.listProjects()
+            print("✅ API returned \(apiProjects.count) projects")
 
             // Sync API projects with local SwiftData
             await MainActor.run {
-                print("Loaded \(apiProjects.count) projects from API, syncing to local storage...")
+                print("💾 Syncing \(apiProjects.count) projects to local SwiftData storage...")
+                print("📊 Current local projects count: \(projects.count)")
 
                 // Get existing local projects by ID
                 let existingProjectIds = Set(projects.map { $0.id })
 
                 // Add or update projects from API
                 for apiProject in apiProjects {
+                    print("  Processing project: \(apiProject.name) (ID: \(apiProject.id))")
                     // Check if project already exists locally
                     if let existingProject = projects.first(where: { $0.id == UUID(uuidString: apiProject.id) }) {
                         // Update existing project
@@ -258,14 +265,29 @@ struct ProjectsListView: View {
                 }
 
                 // Save the changes to persist them
-                try? modelContext.save()
+                do {
+                    try modelContext.save()
+                    print("✅ Successfully saved to SwiftData")
 
-                print("✅ Synced \(apiProjects.count) projects to local storage")
+                    // Force fetch to verify
+                    let descriptor = FetchDescriptor<Project>()
+                    let fetchedProjects = try? modelContext.fetch(descriptor)
+                    print("📊 Verified SwiftData has \(fetchedProjects?.count ?? 0) projects after save")
+                    print("📊 @Query reports \(projects.count) projects")
+                } catch {
+                    print("❌ Failed to save to SwiftData: \(error)")
+                }
+
+                print("✅ Sync complete - \(apiProjects.count) projects processed")
                 isLoadingFromAPI = false
             }
         } catch {
             await MainActor.run {
-                print("Error loading projects from API: \(error)")
+                print("❌ Error loading projects from API: \(error)")
+                print("❌ Error details: \(error.localizedDescription)")
+                if let urlError = error as? URLError {
+                    print("❌ URL Error code: \(urlError.code)")
+                }
                 apiLoadError = error.localizedDescription
                 isLoadingFromAPI = false
                 // Continue showing local projects if API fails

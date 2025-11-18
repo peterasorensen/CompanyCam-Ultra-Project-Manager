@@ -7,13 +7,23 @@
 
 import SwiftUI
 import AVFoundation
+import PhotosUI
 
 struct CameraView: View {
+    let projectId: String?
+    let checklistId: String?
+
     @StateObject private var viewModel = CameraViewModel()
     @State private var showingPhotoPreview = false
     @State private var capturedImage: UIImage?
     @State private var showingAIOverlay = true
     @State private var detectionMode: DetectionMode = .damage
+    @State private var selectedPhotoItem: PhotosPickerItem?
+
+    init(projectId: String? = nil, checklistId: String? = nil) {
+        self.projectId = projectId
+        self.checklistId = checklistId
+    }
 
     var body: some View {
         NavigationStack {
@@ -114,10 +124,8 @@ struct CameraView: View {
 
                     // Bottom controls
                     HStack(spacing: 40) {
-                        // Gallery
-                        Button {
-                            // Open gallery
-                        } label: {
+                        // Gallery - PhotosPicker
+                        PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
                             Image(systemName: "photo.on.rectangle")
                                 .font(.title2)
                                 .foregroundColor(.white)
@@ -130,7 +138,6 @@ struct CameraView: View {
                         Button {
                             viewModel.capturePhoto { image in
                                 capturedImage = image
-                                showingPhotoPreview = true
                             }
                         } label: {
                             ZStack {
@@ -168,9 +175,34 @@ struct CameraView: View {
             .onDisappear {
                 viewModel.stopSession()
             }
+            .onChange(of: capturedImage) { newImage in
+                if newImage != nil {
+                    showingPhotoPreview = true
+                }
+            }
+            .onChange(of: selectedPhotoItem) { newItem in
+                Task {
+                    if let newItem = newItem {
+                        if let data = try? await newItem.loadTransferable(type: Data.self),
+                           let image = UIImage(data: data) {
+                            capturedImage = image
+                        }
+                    }
+                }
+            }
             .sheet(isPresented: $showingPhotoPreview) {
                 if let image = capturedImage {
-                    PhotoPreviewView(image: image, detectionMode: detectionMode)
+                    PhotoPreviewView(
+                        image: image,
+                        detectionMode: detectionMode,
+                        projectId: projectId,
+                        checklistId: checklistId
+                    )
+                } else {
+                    // Fallback in case image is nil - should never happen
+                    Text("Error: No image captured")
+                        .foregroundColor(.red)
+                        .padding()
                 }
             }
         }
@@ -301,7 +333,7 @@ class CameraViewModel: NSObject, ObservableObject {
     override init() {
         super.init()
         setupCamera()
-        startMockDetection()
+        // No mock detection - only show real detections from backend
     }
 
     func setupCamera() {
@@ -378,28 +410,6 @@ class CameraViewModel: NSObject, ObservableObject {
         photoOutput.capturePhoto(with: settings, delegate: self)
     }
 
-    private func startMockDetection() {
-        // Simulate AI detection for demo purposes
-        isDetecting = true
-
-        // Mock detected objects
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            self?.detectedObjects = [
-                DetectedObjectOverlay(
-                    label: "Damaged Shingle",
-                    confidence: 0.92,
-                    boundingBox: BoundingBoxOverlay(x: 0.2, y: 0.3, width: 0.3, height: 0.2),
-                    type: .damage
-                ),
-                DetectedObjectOverlay(
-                    label: "Plywood Stack",
-                    confidence: 0.87,
-                    boundingBox: BoundingBoxOverlay(x: 0.5, y: 0.5, width: 0.4, height: 0.3),
-                    type: .material
-                )
-            ]
-        }
-    }
 }
 
 extension CameraViewModel: AVCapturePhotoCaptureDelegate {

@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS projects (
 CREATE TABLE IF NOT EXISTS photos (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   project_id UUID REFERENCES projects(id) ON DELETE CASCADE,
+  checklist_id UUID REFERENCES checklists(id) ON DELETE SET NULL,
   user_id UUID REFERENCES users(id) ON DELETE SET NULL,
   url TEXT NOT NULL,
   thumbnail_url TEXT,
@@ -49,7 +50,12 @@ CREATE TABLE IF NOT EXISTS photos (
   metadata JSONB DEFAULT '{}',
   captured_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  -- ML Inference fields
+  original_image_url TEXT,
+  inference_image_url TEXT,
+  inference_data JSONB DEFAULT '{}',
+  model_version TEXT
 );
 
 -- Checklists table
@@ -80,6 +86,8 @@ CREATE INDEX IF NOT EXISTS idx_photos_project ON photos(project_id);
 CREATE INDEX IF NOT EXISTS idx_photos_user ON photos(user_id);
 CREATE INDEX IF NOT EXISTS idx_photos_captured ON photos(captured_at);
 CREATE INDEX IF NOT EXISTS idx_photos_ai_tags ON photos USING GIN (ai_tags);
+CREATE INDEX IF NOT EXISTS idx_photos_model_version ON photos(model_version);
+CREATE INDEX IF NOT EXISTS idx_photos_inference_data ON photos USING GIN (inference_data);
 
 CREATE INDEX IF NOT EXISTS idx_checklists_project ON checklists(project_id);
 CREATE INDEX IF NOT EXISTS idx_checklists_created_by ON checklists(created_by);

@@ -40,6 +40,11 @@ export interface Photo {
   captured_at: Date;
   created_at: Date;
   updated_at: Date;
+  // Inference fields
+  original_image_url?: string;
+  inference_image_url?: string;
+  inference_data?: InferenceData;
+  model_version?: string;
 }
 
 export interface Checklist {
@@ -61,6 +66,41 @@ export interface ChecklistItem {
   voice_note_url?: string;
   completed_at?: Date;
   completed_by?: string;
+}
+
+// ML Inference Types
+export interface BoundingBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface Prediction {
+  class: string;
+  confidence: number;
+  bbox?: BoundingBox;
+  label?: string;
+  polygon?: Array<{ x: number; y: number }>;
+  attributes?: Record<string, any>;
+}
+
+export interface InferenceSummary {
+  total_detections: number;
+  primary_issue?: string;
+  avg_confidence: number;
+  severity?: 'low' | 'medium' | 'high' | 'critical';
+  categories?: Record<string, number>;
+}
+
+export interface InferenceData {
+  predictions: Prediction[];
+  summary?: InferenceSummary;
+  inference_timestamp?: string;
+  processing_time_ms?: number;
+  model_name?: string;
+  model_confidence_threshold?: number;
+  raw_output?: Record<string, any>;
 }
 
 export interface JWTPayload {

@@ -26,6 +26,7 @@ enum APIEndpoint {
     case photos(projectId: String)
     case photo(id: String)
     case uploadPhoto(projectId: String)
+    case uploadAndInferPhoto // New endpoint for upload + inference
     case deletePhoto(id: String)
     case photoMetadata(id: String)
     case analyzePhoto(id: String)
@@ -53,7 +54,7 @@ enum APIEndpoint {
     case reports(projectId: String)
     case report(id: String)
     case generateReport(projectId: String)
-    case exportReport(id: String, format: ExportFormat)
+    case exportReport(id: String, format: APIExportFormat)
 
     // MARK: - AI Processing
     case analyzeDamage(photoId: String)
@@ -98,6 +99,7 @@ enum APIEndpoint {
         case .photos(let projectId): return "/projects/\(projectId)/photos"
         case .photo(let id): return "/photos/\(id)"
         case .uploadPhoto(let projectId): return "/projects/\(projectId)/photos"
+        case .uploadAndInferPhoto: return "/photos/upload-and-infer"
         case .deletePhoto(let id): return "/photos/\(id)"
         case .photoMetadata(let id): return "/photos/\(id)/metadata"
         case .analyzePhoto(let id): return "/photos/\(id)/analyze"

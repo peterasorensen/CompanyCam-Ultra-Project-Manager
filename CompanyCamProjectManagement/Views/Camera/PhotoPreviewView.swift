@@ -6,24 +6,80 @@
 //
 
 import SwiftUI
+import SwiftData
 
 struct PhotoPreviewView: View {
     let image: UIImage
     let detectionMode: DetectionMode
+    let projectId: String?
+    let checklistId: String?
+
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
+    @StateObject private var photoService = PhotoService.shared
+
     @State private var showingAnalysis = false
+    @Query private var projects: [Project]
     @State private var tags: [String] = []
     @State private var notes = ""
     @State private var isAnalyzing = true
+    @State private var uploadResponse: UploadAndInferResponse?
+    @State private var showError = false
+    @State private var errorMessage = ""
+    @State private var selectedProjectId: String?
+    @State private var showingProjectPicker = false
+    @State private var selectedDetection: DetectionAnnotation?
+    @State private var detectionNotes: [String: String] = [:] // predictionId -> note
+    @State private var imageSize: CGSize = .zero
+
+    private func calculateImageSize(imageSize: CGSize, containerSize: CGSize) -> CGSize {
+        let imageAspect = imageSize.width / imageSize.height
+        let containerAspect = containerSize.width / containerSize.height
+
+        if imageAspect > containerAspect {
+            // Image is wider - fit to width
+            let width = containerSize.width
+            let height = containerSize.width / imageAspect
+            return CGSize(width: width, height: height)
+        } else {
+            // Image is taller - fit to height
+            let width = containerSize.height * imageAspect
+            let height = containerSize.height
+            return CGSize(width: width, height: height)
+        }
+    }
 
     var body: some View {
         NavigationStack {
             ZStack {
-                // Photo
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .ignoresSafeArea()
+                Color.white.ignoresSafeArea()
+
+                // Photo with bounding boxes - properly centered
+                GeometryReader { geometry in
+                    let calculatedImageSize = calculateImageSize(
+                        imageSize: image.size,
+                        containerSize: geometry.size
+                    )
+
+                    ZStack {
+                        Image(uiImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: geometry.size.width, height: geometry.size.height)
+
+                        // Bounding boxes overlay
+                        InteractiveBoundingBoxesView(
+                            predictions: uploadResponse?.predictions ?? [],
+                            imageSize: calculatedImageSize,
+                            containerSize: geometry.size,
+                            originalImageSize: uploadResponse?.imageSize.map { CGSize(width: CGFloat($0.width), height: CGFloat($0.height)) },
+                            selectedDetection: $selectedDetection,
+                            detectionNotes: $detectionNotes,
+                            isAnalyzing: isAnalyzing
+                        )
+                    }
+                }
+                .ignoresSafeArea()
 
                 // Analysis overlay
                 if showingAnalysis {
@@ -33,10 +89,24 @@ struct PhotoPreviewView: View {
                         AnalysisResultsView(
                             detectionMode: detectionMode,
                             tags: $tags,
-                            isAnalyzing: $isAnalyzing
+                            isAnalyzing: $isAnalyzing,
+                            predictionCount: uploadResponse?.predictions.count ?? 0
                         )
                         .transition(.move(edge: .bottom))
                     }
+                }
+
+                // Detection detail sheet
+                if let detection = selectedDetection {
+                    DetectionDetailOverlay(
+                        detection: detection,
+                        note: Binding(
+                            get: { detectionNotes[detection.id] ?? "" },
+                            set: { detectionNotes[detection.id] = $0 }
+                        ),
+                        onDismiss: { selectedDetection = nil }
+                    )
+                    .transition(.scale.combined(with: .opacity))
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -58,38 +128,149 @@ struct PhotoPreviewView: View {
 
                 ToolbarItem(placement: .primaryAction) {
                     Button("Save") {
-                        savePhoto()
+                        // Show project picker if no project selected yet
+                        if projectId == nil && selectedProjectId == nil {
+                            showingProjectPicker = true
+                        } else {
+                            savePhoto()
+                        }
                     }
                 }
             }
+            .sheet(isPresented: $showingProjectPicker) {
+                ProjectPickerSheet(
+                    projects: projects,
+                    onSelect: { project in
+                        selectedProjectId = project.id.uuidString
+                        showingProjectPicker = false
+                        // Trigger analysis now that we have a project
+                        if uploadResponse == nil {
+                            performAIAnalysis()
+                        }
+                    },
+                    onCancel: {
+                        showingProjectPicker = false
+                    }
+                )
+            }
             .onAppear {
-                performAIAnalysis()
                 showingAnalysis = true
+                // If we don't have a project, show picker immediately
+                if projectId == nil && selectedProjectId == nil {
+                    showingProjectPicker = true
+                } else {
+                    // We have a project, start analysis
+                    performAIAnalysis()
+                }
+            }
+            .alert("Upload Error", isPresented: $showError) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(errorMessage)
             }
         }
     }
 
     private func performAIAnalysis() {
-        // Simulate AI analysis
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-            withAnimation {
-                isAnalyzing = false
+        // Use projectId from parameter or selected project
+        let targetProjectId = projectId ?? selectedProjectId
 
-                switch detectionMode {
-                case .damage:
-                    tags = ["Roof Damage", "Hail Impact", "Missing Shingles"]
-                case .materials:
-                    tags = ["Shingles (Est. 50)", "Plywood (Est. 12)", "Tar Paper"]
-                case .general:
-                    tags = ["Residential Roof", "Asphalt Shingles", "Two-story"]
+        // Only perform real analysis if we have a projectId
+        guard let targetProjectId = targetProjectId else {
+            // No project selected - just mark as done
+            performMockAnalysis()
+            return
+        }
+
+        print("🔍 Starting AI analysis for project: \(targetProjectId)")
+
+        Task {
+            do {
+                // Add timeout of 10 seconds for the inference call
+                let response = try await withThrowingTaskGroup(of: UploadAndInferResponse.self) { group in
+                    // Main task
+                    group.addTask {
+                        print("📤 Uploading photo and requesting inference...")
+                        let result = try await self.photoService.uploadPhotoWithInference(
+                            image: self.image,
+                            projectId: targetProjectId,
+                            checklistId: nil,  // Skip checklist validation
+                            caption: self.notes.isEmpty ? nil : self.notes
+                        )
+                        print("✅ Received inference response with \(result.predictions.count) predictions")
+                        return result
+                    }
+
+                    // Timeout task
+                    group.addTask {
+                        try await Task.sleep(nanoseconds: 10_000_000_000) // 10 seconds
+                        print("⏱️ Inference timeout reached (10s)")
+                        throw PhotoServiceError.uploadFailed
+                    }
+
+                    // Return first result (either success or timeout)
+                    let result = try await group.next()!
+                    group.cancelAll()
+                    return result
+                }
+
+                await MainActor.run {
+                    uploadResponse = response
+                    tags = response.tags
+                    isAnalyzing = false
+                    print("✅ Analysis complete with \(response.tags.count) tags")
+                    // Save the selected project for saving later
+                    if selectedProjectId == nil {
+                        selectedProjectId = targetProjectId
+                    }
+                }
+            } catch {
+                print("❌ Analysis failed: \(error.localizedDescription)")
+                await MainActor.run {
+                    errorMessage = "AI analysis failed: \(error.localizedDescription)\n\nPlease try again or save without analysis."
+                    showError = true
+                    isAnalyzing = false
+                    // Fallback to mock analysis on error
+                    performMockAnalysis()
                 }
             }
         }
     }
 
+    private func performMockAnalysis() {
+        // No mock analysis - just mark as complete without fake data
+        DispatchQueue.main.async {
+            withAnimation {
+                isAnalyzing = false
+                tags = [] // No fake tags
+            }
+        }
+    }
+
     private func savePhoto() {
-        // Save photo with AI analysis
-        dismiss()
+        // If we have an upload response, save to database
+        if let response = uploadResponse {
+            Task {
+                do {
+                    _ = try photoService.savePhotoToDatabase(
+                        response: response,
+                        image: image,
+                        context: modelContext
+                    )
+                    await MainActor.run {
+                        dismiss()
+                    }
+                } catch {
+                    await MainActor.run {
+                        errorMessage = "Failed to save photo: \(error.localizedDescription)"
+                        showError = true
+                    }
+                }
+            }
+        } else {
+            // Just dismiss if no upload response (preview mode)
+            dismiss()
+        }
     }
 }
 
@@ -97,6 +278,7 @@ struct AnalysisResultsView: View {
     let detectionMode: DetectionMode
     @Binding var tags: [String]
     @Binding var isAnalyzing: Bool
+    let predictionCount: Int
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -111,13 +293,26 @@ struct AnalysisResultsView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding()
-            } else {
+            } else if !tags.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Image(systemName: detectionMode.icon)
                             .foregroundColor(.blue)
-                        Text("Detected \(detectionMode.rawValue)")
+                        Text("Analysis Complete")
                             .font(.headline)
+                        Spacer()
+                        if predictionCount > 0 {
+                            Text("\(predictionCount) detected")
+                                .font(.caption)
+                                .fontWeight(.semibold)
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(
+                                    Capsule()
+                                        .fill(Color.red.opacity(0.8))
+                                )
+                        }
                     }
 
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -127,13 +322,18 @@ struct AnalysisResultsView: View {
                             }
                         }
                     }
-
-                    if detectionMode == .damage {
-                        DamageDetailsView()
-                    } else if detectionMode == .materials {
-                        MaterialDetailsView()
-                    }
                 }
+                .padding()
+            } else {
+                VStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle")
+                        .font(.system(size: 40))
+                        .foregroundColor(.green)
+                    Text("No detections found")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity)
                 .padding()
             }
         }
@@ -157,99 +357,6 @@ struct TagChip: View {
     }
 }
 
-struct DamageDetailsView: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Damage Assessment")
-                .font(.subheadline)
-                .fontWeight(.semibold)
-
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Severity")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    HStack {
-                        Circle()
-                            .fill(Color.orange)
-                            .frame(width: 8, height: 8)
-                        Text("Moderate")
-                            .font(.subheadline)
-                            .fontWeight(.medium)
-                    }
-                }
-
-                Spacer()
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Affected Area")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    Text("~45 sq ft")
-                        .font(.subheadline)
-                        .fontWeight(.medium)
-                }
-
-                Spacer()
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Confidence")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    Text("92%")
-                        .font(.subheadline)
-                        .fontWeight(.medium)
-                        .foregroundColor(.blue)
-                }
-            }
-        }
-        .padding()
-        .background(Color.orange.opacity(0.1))
-        .cornerRadius(12)
-    }
-}
-
-struct MaterialDetailsView: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Material Estimates")
-                .font(.subheadline)
-                .fontWeight(.semibold)
-
-            VStack(spacing: 8) {
-                MaterialRow(name: "Shingles", quantity: "50 bundles", icon: "square.stack.3d.up.fill")
-                MaterialRow(name: "Plywood", quantity: "12 sheets", icon: "square.on.square")
-                MaterialRow(name: "Tar Paper", quantity: "3 rolls", icon: "scroll.fill")
-            }
-        }
-        .padding()
-        .background(Color.green.opacity(0.1))
-        .cornerRadius(12)
-    }
-}
-
-struct MaterialRow: View {
-    let name: String
-    let quantity: String
-    let icon: String
-
-    var body: some View {
-        HStack {
-            Image(systemName: icon)
-                .foregroundColor(.blue)
-                .frame(width: 24)
-
-            Text(name)
-                .font(.subheadline)
-
-            Spacer()
-
-            Text(quantity)
-                .font(.subheadline)
-                .fontWeight(.medium)
-        }
-    }
-}
 
 extension View {
     func cornerRadius(_ radius: CGFloat, corners: UIRectCorner) -> some View {
@@ -271,9 +378,532 @@ struct RoundedCorner: Shape {
     }
 }
 
+struct ProjectPickerSheet: View {
+    let projects: [Project]
+    let onSelect: (Project) -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            List(projects) { project in
+                Button {
+                    onSelect(project)
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(project.name)
+                            .font(.headline)
+                        if !project.address.isEmpty {
+                            Text(project.address)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+            .navigationTitle("Assign to Project")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        onCancel()
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Interactive Bounding Boxes
+
+struct DetectionAnnotation: Identifiable {
+    let id: String
+    let label: String
+    let confidence: Double
+    let bbox: UploadAndInferResponse.PredictionResponse.BBoxResponse
+
+    init(from prediction: UploadAndInferResponse.PredictionResponse) {
+        self.id = UUID().uuidString
+        self.label = prediction.class
+        self.confidence = prediction.confidence
+        self.bbox = prediction.bbox
+    }
+}
+
+struct InteractiveBoundingBoxesView: View {
+    let predictions: [UploadAndInferResponse.PredictionResponse]
+    let imageSize: CGSize
+    let containerSize: CGSize
+    let originalImageSize: CGSize? // Original Roboflow image dimensions
+    @Binding var selectedDetection: DetectionAnnotation?
+    @Binding var detectionNotes: [String: String]
+    let isAnalyzing: Bool
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                ForEach(Array(predictions.enumerated()), id: \.offset) { index, prediction in
+                    AnimatedBoundingBox(
+                        prediction: prediction,
+                        index: index,
+                        imageSize: imageSize,
+                        containerSize: geometry.size,
+                        originalImageSize: originalImageSize,
+                        isAnalyzing: isAnalyzing,
+                        hasNote: detectionNotes[DetectionAnnotation(from: prediction).id] != nil,
+                        onTap: {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+                                selectedDetection = DetectionAnnotation(from: prediction)
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+struct AnimatedBoundingBox: View {
+    let prediction: UploadAndInferResponse.PredictionResponse
+    let index: Int
+    let imageSize: CGSize
+    let containerSize: CGSize
+    let originalImageSize: CGSize?
+    let isAnalyzing: Bool
+    let hasNote: Bool
+    let onTap: () -> Void
+
+    @State private var animationPhase: CGFloat = 0
+    @State private var appeared = false
+
+    private var boxColor: Color {
+        // Color based on confidence
+        if prediction.confidence >= 0.8 {
+            return .red
+        } else if prediction.confidence >= 0.6 {
+            return .orange
+        } else {
+            return .yellow
+        }
+    }
+
+    private var calculatedRect: CGRect {
+        // Calculate the offset to center the image in the container
+        let xOffset = (containerSize.width - imageSize.width) / 2
+        let yOffset = (containerSize.height - imageSize.height) / 2
+
+        // Get original image dimensions from Roboflow
+        guard let origSize = originalImageSize else {
+            print("⚠️ No original image size available")
+            return CGRect(x: xOffset, y: yOffset, width: 100, height: 100)
+        }
+
+        print("📏 Original size: \(origSize)")
+        print("📏 Display size: \(imageSize)")
+        print("📏 Container size: \(containerSize)")
+        print("📦 Raw bbox: x=\(prediction.bbox.x), y=\(prediction.bbox.y), w=\(prediction.bbox.width), h=\(prediction.bbox.height)")
+
+        // Normalize from absolute pixels to 0-1 range using original dimensions
+        let normalizedCenterX = prediction.bbox.x / origSize.width
+        let normalizedCenterY = prediction.bbox.y / origSize.height
+        let normalizedWidth = prediction.bbox.width / origSize.width
+        let normalizedHeight = prediction.bbox.height / origSize.height
+
+        print("📐 Normalized: cx=\(normalizedCenterX), cy=\(normalizedCenterY), w=\(normalizedWidth), h=\(normalizedHeight)")
+
+        // Scale to display size
+        let boxWidth = normalizedWidth * imageSize.width
+        let boxHeight = normalizedHeight * imageSize.height
+        let centerX = normalizedCenterX * imageSize.width
+        let centerY = normalizedCenterY * imageSize.height
+
+        print("📍 Display coords: cx=\(centerX), cy=\(centerY), w=\(boxWidth), h=\(boxHeight)")
+
+        // Convert from center-based to top-left coordinates
+        let x = centerX - (boxWidth / 2) + xOffset
+        let y = centerY - (boxHeight / 2) + yOffset
+
+        print("✅ Final rect: x=\(x), y=\(y), w=\(boxWidth), h=\(boxHeight)")
+
+        return CGRect(x: x, y: y, width: boxWidth, height: boxHeight)
+    }
+
+    var body: some View {
+        let rect = calculatedRect
+
+        ZStack(alignment: .topLeading) {
+            // Pulsing background for high-confidence detections
+            if prediction.confidence >= 0.7 {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(boxColor.opacity(0.1))
+                    .frame(width: rect.width, height: rect.height)
+                    .position(x: rect.midX, y: rect.midY)
+                    .scaleEffect(1 + animationPhase * 0.05)
+                    .opacity(0.5 - animationPhase * 0.3)
+            }
+
+            // Main bounding box with gradient border
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [boxColor, boxColor.opacity(0.6)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 3
+                )
+                .frame(width: rect.width, height: rect.height)
+                .position(x: rect.midX, y: rect.midY)
+                .shadow(color: boxColor.opacity(0.3), radius: 8, x: 0, y: 4)
+
+            // Corner accents
+            ForEach(0..<4, id: \.self) { corner in
+                CornerAccent(color: boxColor, corner: corner)
+                    .frame(width: 20, height: 20)
+                    .position(
+                        x: corner % 2 == 0 ? rect.minX : rect.maxX,
+                        y: corner < 2 ? rect.minY : rect.maxY
+                    )
+            }
+
+            // Label with glassmorphic background
+            HStack(spacing: 6) {
+                Text(prediction.class)
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+
+                Text("\(Int(prediction.confidence * 100))%")
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundColor(.white.opacity(0.9))
+
+                if hasNote {
+                    Image(systemName: "note.text")
+                        .font(.system(size: 10))
+                        .foregroundColor(.white)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                ZStack {
+                    Capsule()
+                        .fill(boxColor)
+                    Capsule()
+                        .fill(.ultraThinMaterial)
+                        .opacity(0.3)
+                }
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.white.opacity(0.2), lineWidth: 1)
+            )
+            .shadow(color: boxColor.opacity(0.4), radius: 4, x: 0, y: 2)
+            .position(x: rect.midX, y: rect.minY - 18)
+            .scaleEffect(appeared ? 1 : 0.5)
+            .opacity(appeared ? 1 : 0)
+
+            // Tap target
+            RoundedRectangle(cornerRadius: 8)
+                .fill(Color.clear)
+                .frame(width: rect.width, height: rect.height)
+                .position(x: rect.midX, y: rect.midY)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    onTap()
+                }
+        }
+        .scaleEffect(appeared ? 1 : 0.8)
+        .opacity(appeared ? 1 : 0)
+        .onAppear {
+            // Stagger the animation based on index
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(index) * 0.1) {
+                withAnimation(.spring(response: 0.6, dampingFraction: 0.7)) {
+                    appeared = true
+                }
+            }
+
+            // Start pulsing animation
+            withAnimation(
+                .easeInOut(duration: 2.0)
+                .repeatForever(autoreverses: true)
+            ) {
+                animationPhase = 1
+            }
+        }
+    }
+}
+
+struct CornerAccent: View {
+    let color: Color
+    let corner: Int // 0: TL, 1: TR, 2: BL, 3: BR
+
+    var body: some View {
+        Path { path in
+            let size: CGFloat = 20
+            let thickness: CGFloat = 3
+
+            switch corner {
+            case 0: // Top-left
+                path.move(to: CGPoint(x: size, y: 0))
+                path.addLine(to: CGPoint(x: 0, y: 0))
+                path.addLine(to: CGPoint(x: 0, y: size))
+            case 1: // Top-right
+                path.move(to: CGPoint(x: 0, y: 0))
+                path.addLine(to: CGPoint(x: size, y: 0))
+                path.addLine(to: CGPoint(x: size, y: size))
+            case 2: // Bottom-left
+                path.move(to: CGPoint(x: 0, y: 0))
+                path.addLine(to: CGPoint(x: 0, y: size))
+                path.addLine(to: CGPoint(x: size, y: size))
+            case 3: // Bottom-right
+                path.move(to: CGPoint(x: 0, y: size))
+                path.addLine(to: CGPoint(x: size, y: size))
+                path.addLine(to: CGPoint(x: size, y: 0))
+            default:
+                break
+            }
+        }
+        .stroke(color, lineWidth: 4)
+    }
+}
+
+// MARK: - Detection Detail Overlay
+
+struct DetectionDetailOverlay: View {
+    let detection: DetectionAnnotation
+    @Binding var note: String
+    let onDismiss: () -> Void
+
+    @State private var isEditingNote = false
+    @FocusState private var noteFieldFocused: Bool
+
+    private var severityColor: Color {
+        if detection.confidence >= 0.8 {
+            return .red
+        } else if detection.confidence >= 0.6 {
+            return .orange
+        } else {
+            return .yellow
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            // Dimmed background
+            Color.black.opacity(0.4)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    withAnimation {
+                        onDismiss()
+                    }
+                }
+
+            // Detail card
+            VStack(spacing: 0) {
+                // Header
+                VStack(spacing: 12) {
+                    // Severity indicator
+                    ZStack {
+                        Circle()
+                            .fill(severityColor.opacity(0.2))
+                            .frame(width: 80, height: 80)
+
+                        Circle()
+                            .stroke(severityColor, lineWidth: 4)
+                            .frame(width: 80, height: 80)
+
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 32))
+                            .foregroundColor(severityColor)
+                    }
+                    .shadow(color: severityColor.opacity(0.3), radius: 12, x: 0, y: 4)
+
+                    Text(detection.label)
+                        .font(.system(size: 24, weight: .bold, design: .rounded))
+                        .foregroundColor(.primary)
+
+                    // Confidence meter
+                    VStack(spacing: 8) {
+                        HStack {
+                            Text("Confidence")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            Spacer()
+                            Text("\(Int(detection.confidence * 100))%")
+                                .font(.caption.bold())
+                                .foregroundColor(severityColor)
+                        }
+
+                        GeometryReader { geometry in
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(Color.gray.opacity(0.2))
+                                    .frame(height: 8)
+
+                                Capsule()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [severityColor.opacity(0.6), severityColor],
+                                            startPoint: .leading,
+                                            endPoint: .trailing
+                                        )
+                                    )
+                                    .frame(width: geometry.size.width * detection.confidence, height: 8)
+                            }
+                        }
+                        .frame(height: 8)
+                    }
+                    .padding(.horizontal)
+                }
+                .padding(24)
+                .background(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                )
+
+                Divider()
+                    .padding(.vertical, 8)
+
+                // Notes section
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Image(systemName: "note.text")
+                            .foregroundColor(.blue)
+                        Text("Notes")
+                            .font(.headline)
+                        Spacer()
+                        if !note.isEmpty {
+                            Button(action: {
+                                withAnimation {
+                                    note = ""
+                                }
+                            }) {
+                                Image(systemName: "trash")
+                                    .font(.caption)
+                                    .foregroundColor(.red)
+                            }
+                        }
+                    }
+
+                    if isEditingNote || note.isEmpty {
+                        TextField("Add notes about this damage...", text: $note, axis: .vertical)
+                            .textFieldStyle(.roundedBorder)
+                            .lineLimit(3...6)
+                            .focused($noteFieldFocused)
+                    } else {
+                        Text(note)
+                            .font(.body)
+                            .foregroundColor(.primary)
+                            .padding()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.gray.opacity(0.1))
+                            .cornerRadius(8)
+                            .onTapGesture {
+                                withAnimation {
+                                    isEditingNote = true
+                                    noteFieldFocused = true
+                                }
+                            }
+                    }
+
+                    if !isEditingNote && !note.isEmpty {
+                        Button("Edit Note") {
+                            withAnimation {
+                                isEditingNote = true
+                                noteFieldFocused = true
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundColor(.blue)
+                    }
+                }
+                .padding(20)
+                .background(Color(uiColor: .systemBackground))
+
+                // Action buttons
+                HStack(spacing: 12) {
+                    Button(action: {
+                        withAnimation {
+                            onDismiss()
+                        }
+                    }) {
+                        Text("Close")
+                            .font(.headline)
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding()
+                            .background(Color.gray)
+                            .cornerRadius(12)
+                    }
+
+                    if note.isEmpty {
+                        Button(action: {
+                            isEditingNote = true
+                            noteFieldFocused = true
+                        }) {
+                            HStack {
+                                Image(systemName: "plus.circle.fill")
+                                Text("Add Note")
+                            }
+                            .font(.headline)
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding()
+                            .background(
+                                LinearGradient(
+                                    colors: [.blue, .blue.opacity(0.8)],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .cornerRadius(12)
+                        }
+                    } else {
+                        Button(action: {
+                            withAnimation {
+                                isEditingNote = false
+                                noteFieldFocused = false
+                                onDismiss()
+                            }
+                        }) {
+                            HStack {
+                                Image(systemName: "checkmark.circle.fill")
+                                Text("Done")
+                            }
+                            .font(.headline)
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding()
+                            .background(
+                                LinearGradient(
+                                    colors: [.green, .green.opacity(0.8)],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .cornerRadius(12)
+                        }
+                    }
+                }
+                .padding(20)
+                .background(Color(uiColor: .systemBackground))
+            }
+            .frame(maxWidth: 400)
+            .background(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(Color(uiColor: .systemBackground))
+                    .shadow(color: .black.opacity(0.3), radius: 24, x: 0, y: 12)
+            )
+            .padding(40)
+        }
+    }
+}
+
 #Preview {
     PhotoPreviewView(
         image: UIImage(systemName: "photo")!,
-        detectionMode: .damage
+        detectionMode: .damage,
+        projectId: "550e8400-e29b-41d4-a716-446655440000",
+        checklistId: nil
     )
 }

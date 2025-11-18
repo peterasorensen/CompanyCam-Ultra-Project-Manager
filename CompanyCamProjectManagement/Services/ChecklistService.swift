@@ -83,6 +83,11 @@ class ChecklistService {
     }
 
     func deleteChecklist(_ checklist: Checklist) async throws {
+        // Prevent deletion of default checklists
+        guard !checklist.isDefault else {
+            throw ChecklistError.cannotDeleteDefaultChecklist
+        }
+
         modelContext.delete(checklist)
         try modelContext.save()
         await syncService.deleteChecklist(checklistId: checklist.id)
@@ -353,6 +358,7 @@ enum ChecklistError: LocalizedError {
     case templateNotFound
     case invalidDependency
     case circularDependency
+    case cannotDeleteDefaultChecklist
 
     var errorDescription: String? {
         switch self {
@@ -364,6 +370,8 @@ enum ChecklistError: LocalizedError {
             return "Invalid dependency reference"
         case .circularDependency:
             return "Circular dependency detected"
+        case .cannotDeleteDefaultChecklist:
+            return "Cannot delete the default project checklist. Delete the project instead."
         }
     }
 }

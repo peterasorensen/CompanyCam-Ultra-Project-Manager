@@ -12,7 +12,6 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import { Construct } from 'constructs';
 import * as path from 'path';
-import { RelayServerStack } from './relay-server-stack';
 
 export interface SimpleStackProps extends cdk.StackProps {
   config: any;
@@ -296,7 +295,7 @@ export class SimpleStack extends cdk.Stack {
       timeout: cdk.Duration.seconds(60), // Longer timeout for AI processing
       environment: {
         ...commonLambdaProps.environment,
-        OPENAI_API_KEY: process.env.OPENAI_API_KEY || '',
+        ...(process.env.OPENAI_API_KEY && { OPENAI_API_KEY: process.env.OPENAI_API_KEY }),
       },
     });
 
@@ -307,18 +306,7 @@ export class SimpleStack extends cdk.Stack {
       timeout: cdk.Duration.seconds(30), // Shorter timeout for chunks
       environment: {
         ...commonLambdaProps.environment,
-        OPENAI_API_KEY: process.env.OPENAI_API_KEY || '',
-      },
-    });
-
-    const voiceCreateRealtimeSessionFunction = new nodejs.NodejsFunction(this, 'VoiceCreateRealtimeSession', {
-      ...commonLambdaProps,
-      functionName: `${config.environment}-voice-create-realtime-session`,
-      entry: path.join(__dirname, '../../src/functions/voice/create-realtime-session.ts'),
-      timeout: cdk.Duration.seconds(30),
-      environment: {
-        ...commonLambdaProps.environment,
-        OPENAI_API_KEY: process.env.OPENAI_API_KEY || '',
+        ...(process.env.OPENAI_API_KEY && { OPENAI_API_KEY: process.env.OPENAI_API_KEY }),
       },
     });
 
@@ -330,8 +318,33 @@ export class SimpleStack extends cdk.Stack {
       memorySize: 1024, // More memory for image processing
       environment: {
         ...commonLambdaProps.environment,
-        ROBOFLOW_API_KEY: process.env.ROBOFLOW_API_KEY || '',
-        ROBOFLOW_MODEL_ID: process.env.ROBOFLOW_MODEL_ID || 'construction-safety-gsnvb/1',
+        ...(process.env.ROBOFLOW_API_KEY && { ROBOFLOW_API_KEY: process.env.ROBOFLOW_API_KEY }),
+        ...(process.env.ROBOFLOW_MODEL_ID && { ROBOFLOW_MODEL_ID: process.env.ROBOFLOW_MODEL_ID }),
+      },
+    });
+
+    const audioTranscribeFunction = new nodejs.NodejsFunction(this, 'AudioTranscribe', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-audio-transcribe`,
+      entry: path.join(__dirname, '../../src/functions/audio/transcribe.ts'),
+      timeout: cdk.Duration.seconds(60), // Longer timeout for audio transcription and AI processing
+      memorySize: 1024, // More memory for audio processing
+      environment: {
+        ...commonLambdaProps.environment,
+        ...(process.env.OPENAI_API_KEY && { OPENAI_API_KEY: process.env.OPENAI_API_KEY }),
+      },
+    });
+
+    const photosUploadAndInferFunction = new nodejs.NodejsFunction(this, 'PhotosUploadAndInfer', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-photos-upload-and-infer`,
+      entry: path.join(__dirname, '../../src/functions/photos/upload-and-infer.ts'),
+      timeout: cdk.Duration.seconds(60), // Longer timeout for AI inference
+      memorySize: 1024, // More memory for image processing
+      environment: {
+        ...commonLambdaProps.environment,
+        ...(process.env.ROBOFLOW_API_KEY && { ROBOFLOW_API_KEY: process.env.ROBOFLOW_API_KEY }),
+        ROBOFLOW_MODEL_ID: process.env.ROBOFLOW_MODEL_ID || 'ultra-roof-damage-detector-ipf3o/6',
       },
     });
 
@@ -384,6 +397,10 @@ export class SimpleStack extends cdk.Stack {
       authorizer,
       authorizationType: apigateway.AuthorizationType.COGNITO,
     });
+    photos.addResource('upload-and-infer').addMethod('POST', new apigateway.LambdaIntegration(photosUploadAndInferFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
     photos.addResource('analyze').addMethod('POST', new apigateway.LambdaIntegration(photosAnalyzeFunction), {
       authorizer,
       authorizationType: apigateway.AuthorizationType.COGNITO,
@@ -412,7 +429,9 @@ export class SimpleStack extends cdk.Stack {
       authorizer,
       authorizationType: apigateway.AuthorizationType.COGNITO,
     });
-    voice.addResource('create-realtime-session').addMethod('POST', new apigateway.LambdaIntegration(voiceCreateRealtimeSessionFunction), {
+
+    const audio = api.root.addResource('audio');
+    audio.addResource('transcribe').addMethod('POST', new apigateway.LambdaIntegration(audioTranscribeFunction), {
       authorizer,
       authorizationType: apigateway.AuthorizationType.COGNITO,
     });
@@ -449,21 +468,5 @@ export class SimpleStack extends cdk.Stack {
       value: photosBucket.bucketName,
       description: 'Photos S3 bucket',
     });
-
-    // ========================================
-    // RELAY SERVER - WebSocket proxy to OpenAI Realtime API
-    // ========================================
-    const relayServer = new RelayServerStack(this, 'RelayServer', {
-      environment: config.environment,
-      vpc,
-    });
-
-    new cdk.CfnOutput(this, 'RelayServerUrl', {
-      value: relayServer.serviceUrl,
-      description: 'WebSocket Relay Server URL for OpenAI Realtime API',
-    });
-
-    // WebSocket functionality has been moved to the Fargate relay server
-    // See RelayServerStack for the ECS-based WebSocket relay
   }
 }

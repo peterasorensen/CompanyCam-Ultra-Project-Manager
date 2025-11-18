@@ -134,6 +134,15 @@ final class ChecklistItem {
         voiceNoteURLs.append(url)
         updatedAt = Date()
     }
+
+    // Helper methods for camera integration
+    func getProjectId() -> String? {
+        return checklist?.projectId
+    }
+
+    func getChecklistId() -> String? {
+        return checklist?.id.uuidString
+    }
 }
 
 enum CompletionMethod: String, Codable {

@@ -4,6 +4,18 @@ import * as cdk from 'aws-cdk-lib';
 import { SimpleStack } from '../lib/simple-stack';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as dotenv from 'dotenv';
+
+// Load environment variables from backend/.env file
+// Use absolute path by resolving from this file's location
+const envPath = path.resolve(__dirname, '../../.env');
+console.log('Loading .env from:', envPath);
+const result = dotenv.config({ path: envPath });
+if (result.error) {
+  console.error('Error loading .env file:', result.error);
+} else {
+  console.log(`Loaded ${Object.keys(result.parsed || {}).length} environment variables from .env`);
+}
 
 const app = new cdk.App();
 

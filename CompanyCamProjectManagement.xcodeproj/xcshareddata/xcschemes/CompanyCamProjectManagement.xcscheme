@@ -74,8 +74,6 @@
             ReferencedContainer = "container:CompanyCamProjectManagement.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
-      <EnvironmentVariables>
-      </EnvironmentVariables>
    </LaunchAction>
    <ProfileAction
       buildConfiguration = "Release"

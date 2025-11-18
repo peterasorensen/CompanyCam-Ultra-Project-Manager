@@ -333,7 +333,12 @@ struct ChecklistItemRow: View {
         }
         .padding(.vertical, 4)
         .sheet(isPresented: $showingPhotoAttachment) {
-            CameraView()
+            // Pass the checklist's projectId and checklist ID to the camera
+            if let projectId = item.getProjectId() {
+                CameraView(projectId: projectId, checklistId: item.getChecklistId())
+            } else {
+                CameraView()
+            }
         }
     }
 }

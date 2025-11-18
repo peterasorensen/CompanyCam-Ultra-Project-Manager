@@ -96,7 +96,7 @@ actor APIClient {
                 // Log response details for debugging
                 print("📡 Response status: \(httpResponse.statusCode)")
                 if let responseString = String(data: data, encoding: .utf8) {
-                    print("📡 Response body (first 200 chars): \(String(responseString.prefix(200)))")
+                    print("📡 Response body (full): \(responseString)")
                 }
 
                 // Handle response status codes
@@ -107,7 +107,20 @@ actor APIClient {
                 decoder.keyDecodingStrategy = .convertFromSnakeCase
                 decoder.dateDecodingStrategy = .iso8601
 
-                return try decoder.decode(T.self, from: data)
+                // Try to decode the wrapped response format first (backend returns {success: true, data: {...}})
+                do {
+                    let wrappedResponse = try decoder.decode(APIResponseWrapper<T>.self, from: data)
+                    if wrappedResponse.success {
+                        return wrappedResponse.data
+                    } else {
+                        throw APIError.serverError(httpResponse.statusCode)
+                    }
+                } catch {
+                    // If wrapped format fails, try direct decoding (for backwards compatibility)
+                    print("⚠️ Wrapped decode failed: \(error)")
+                    print("⚠️ Attempting direct decode...")
+                    return try decoder.decode(T.self, from: data)
+                }
 
             } catch APIError.unauthorized {
                 // If we get 401 and haven't tried refreshing yet, attempt token refresh
@@ -307,6 +320,12 @@ actor APIClient {
 }
 
 // MARK: - Supporting Types
+
+/// Wrapper for API responses that follow the {success: bool, data: T} format
+struct APIResponseWrapper<T: Decodable>: Decodable {
+    let success: Bool
+    let data: T
+}
 
 enum HTTPMethod: String {
     case get = "GET"
