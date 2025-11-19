@@ -52,7 +52,7 @@ struct PhotoPreviewView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.white.ignoresSafeArea()
+                Color(uiColor: .systemBackground).ignoresSafeArea()
 
                 // Photo with bounding boxes - properly centered
                 GeometryReader { geometry in
@@ -555,16 +555,9 @@ struct AnimatedBoundingBox: View {
                 .frame(width: rect.width, height: rect.height)
                 .position(x: rect.midX, y: rect.midY)
                 .shadow(color: boxColor.opacity(0.3), radius: 8, x: 0, y: 4)
-
-            // Corner accents
-            ForEach(0..<4, id: \.self) { corner in
-                CornerAccent(color: boxColor, corner: corner)
-                    .frame(width: 20, height: 20)
-                    .position(
-                        x: corner % 2 == 0 ? rect.minX : rect.maxX,
-                        y: corner < 2 ? rect.minY : rect.maxY
-                    )
-            }
+                .onTapGesture {
+                    onTap()
+                }
 
             // Label with glassmorphic background
             HStack(spacing: 6) {
@@ -601,16 +594,9 @@ struct AnimatedBoundingBox: View {
             .position(x: rect.midX, y: rect.minY - 18)
             .scaleEffect(appeared ? 1 : 0.5)
             .opacity(appeared ? 1 : 0)
-
-            // Tap target
-            RoundedRectangle(cornerRadius: 8)
-                .fill(Color.clear)
-                .frame(width: rect.width, height: rect.height)
-                .position(x: rect.midX, y: rect.midY)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    onTap()
-                }
+            .onTapGesture {
+                onTap()
+            }
         }
         .scaleEffect(appeared ? 1 : 0.8)
         .opacity(appeared ? 1 : 0)
@@ -630,40 +616,6 @@ struct AnimatedBoundingBox: View {
                 animationPhase = 1
             }
         }
-    }
-}
-
-struct CornerAccent: View {
-    let color: Color
-    let corner: Int // 0: TL, 1: TR, 2: BL, 3: BR
-
-    var body: some View {
-        Path { path in
-            let size: CGFloat = 20
-            let thickness: CGFloat = 3
-
-            switch corner {
-            case 0: // Top-left
-                path.move(to: CGPoint(x: size, y: 0))
-                path.addLine(to: CGPoint(x: 0, y: 0))
-                path.addLine(to: CGPoint(x: 0, y: size))
-            case 1: // Top-right
-                path.move(to: CGPoint(x: 0, y: 0))
-                path.addLine(to: CGPoint(x: size, y: 0))
-                path.addLine(to: CGPoint(x: size, y: size))
-            case 2: // Bottom-left
-                path.move(to: CGPoint(x: 0, y: 0))
-                path.addLine(to: CGPoint(x: 0, y: size))
-                path.addLine(to: CGPoint(x: size, y: size))
-            case 3: // Bottom-right
-                path.move(to: CGPoint(x: 0, y: size))
-                path.addLine(to: CGPoint(x: size, y: size))
-                path.addLine(to: CGPoint(x: size, y: 0))
-            default:
-                break
-            }
-        }
-        .stroke(color, lineWidth: 4)
     }
 }
 
