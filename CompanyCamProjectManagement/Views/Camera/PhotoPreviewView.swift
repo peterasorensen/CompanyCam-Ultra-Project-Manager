@@ -13,6 +13,8 @@ struct PhotoPreviewView: View {
     let detectionMode: DetectionMode
     let projectId: String?
     let checklistId: String?
+    let checklistItemId: String?
+    let aiEnabled: Bool
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
@@ -119,10 +121,15 @@ struct PhotoPreviewView: View {
 
                 ToolbarItem(placement: .principal) {
                     HStack {
-                        Image(systemName: "brain")
-                            .foregroundColor(.blue)
-                        Text(isAnalyzing ? "Analyzing..." : "Analysis Complete")
-                            .font(.headline)
+                        Image(systemName: aiEnabled ? "brain" : "photo")
+                            .foregroundColor(aiEnabled ? .blue : .gray)
+                        if aiEnabled {
+                            Text(isAnalyzing ? "Analyzing..." : "Analysis Complete")
+                                .font(.headline)
+                        } else {
+                            Text("Photo Preview")
+                                .font(.headline)
+                        }
                     }
                 }
 
@@ -143,9 +150,11 @@ struct PhotoPreviewView: View {
                     onSelect: { project in
                         selectedProjectId = project.id.uuidString
                         showingProjectPicker = false
-                        // Trigger analysis now that we have a project
-                        if uploadResponse == nil {
+                        // Trigger analysis now that we have a project, but only if AI is enabled
+                        if uploadResponse == nil && aiEnabled {
                             performAIAnalysis()
+                        } else if !aiEnabled {
+                            isAnalyzing = false
                         }
                     },
                     onCancel: {
@@ -158,9 +167,12 @@ struct PhotoPreviewView: View {
                 // If we don't have a project, show picker immediately
                 if projectId == nil && selectedProjectId == nil {
                     showingProjectPicker = true
-                } else {
-                    // We have a project, start analysis
+                } else if aiEnabled {
+                    // We have a project and AI is enabled, start analysis
                     performAIAnalysis()
+                } else {
+                    // AI is disabled, skip analysis
+                    isAnalyzing = false
                 }
             }
             .alert("Upload Error", isPresented: $showError) {
@@ -252,11 +264,92 @@ struct PhotoPreviewView: View {
         if let response = uploadResponse {
             Task {
                 do {
-                    _ = try photoService.savePhotoToDatabase(
+                    // Find the project to associate the photo with
+                    let targetProjectId = projectId ?? selectedProjectId
+                    var project: Project? = nil
+
+                    if let projectIdString = targetProjectId,
+                       let projectUUID = UUID(uuidString: projectIdString) {
+                        // Query for the project
+                        let descriptor = FetchDescriptor<Project>(
+                            predicate: #Predicate { $0.id == projectUUID }
+                        )
+                        if let foundProject = try? modelContext.fetch(descriptor).first {
+                            project = foundProject
+                        }
+                    }
+
+                    let photo = try photoService.savePhotoToDatabase(
                         response: response,
-                        image: image,
-                        context: modelContext
+                        context: modelContext,
+                        project: project,
+                        checklistItemId: checklistItemId
                     )
+
+                    // Update checklist item with photo reference if applicable
+                    if let checklistItemId = checklistItemId,
+                       let itemUUID = UUID(uuidString: checklistItemId) {
+                        let descriptor = FetchDescriptor<ChecklistItem>(
+                            predicate: #Predicate { $0.id == itemUUID }
+                        )
+                        if let checklistItem = try? modelContext.fetch(descriptor).first {
+                            checklistItem.addPhoto(photoId: photo.id.uuidString)
+                            try? modelContext.save()
+                        }
+                    }
+                    await MainActor.run {
+                        dismiss()
+                    }
+                } catch {
+                    await MainActor.run {
+                        errorMessage = "Failed to save photo: \(error.localizedDescription)"
+                        showError = true
+                    }
+                }
+            }
+        } else if !aiEnabled {
+            // AI is disabled - save photo without inference
+            Task {
+                do {
+                    let targetProjectId = projectId ?? selectedProjectId
+                    guard let targetProjectId = targetProjectId else {
+                        await MainActor.run {
+                            errorMessage = "Please select a project"
+                            showError = true
+                        }
+                        return
+                    }
+
+                    // Find the project to associate the photo with
+                    var project: Project? = nil
+                    if let projectUUID = UUID(uuidString: targetProjectId) {
+                        let descriptor = FetchDescriptor<Project>(
+                            predicate: #Predicate { $0.id == projectUUID }
+                        )
+                        if let foundProject = try? modelContext.fetch(descriptor).first {
+                            project = foundProject
+                        }
+                    }
+
+                    let photo = try await photoService.savePhotoWithoutInference(
+                        image: image,
+                        projectId: targetProjectId,
+                        context: modelContext,
+                        project: project,
+                        checklistItemId: checklistItemId
+                    )
+
+                    // Update checklist item with photo reference if applicable
+                    if let checklistItemId = checklistItemId,
+                       let itemUUID = UUID(uuidString: checklistItemId) {
+                        let descriptor = FetchDescriptor<ChecklistItem>(
+                            predicate: #Predicate { $0.id == itemUUID }
+                        )
+                        if let checklistItem = try? modelContext.fetch(descriptor).first {
+                            checklistItem.addPhoto(photoId: photo.id.uuidString)
+                            try? modelContext.save()
+                        }
+                    }
                     await MainActor.run {
                         dismiss()
                     }
@@ -856,6 +949,8 @@ struct DetectionDetailOverlay: View {
         image: UIImage(systemName: "photo")!,
         detectionMode: .damage,
         projectId: "550e8400-e29b-41d4-a716-446655440000",
-        checklistId: nil
+        checklistId: nil,
+        checklistItemId: nil,
+        aiEnabled: true
     )
 }

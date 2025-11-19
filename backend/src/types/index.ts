@@ -51,8 +51,14 @@ export interface Checklist {
   id: string;
   project_id: string;
   name: string;
+  description?: string;
+  industry?: string;
   template_id?: string;
-  items: ChecklistItem[];
+  is_archived: boolean;
+  is_default: boolean;
+  total_items: number;
+  completed_items: number;
+  progress_percentage: number;
   created_by: string;
   created_at: Date;
   updated_at: Date;
@@ -60,12 +66,82 @@ export interface Checklist {
 
 export interface ChecklistItem {
   id: string;
-  text: string;
-  completed: boolean;
-  photo_ids?: string[];
-  voice_note_url?: string;
+  checklist_id: string;
+  title: string;
+  item_description?: string;
+  is_completed: boolean;
   completed_at?: Date;
   completed_by?: string;
+  completion_method?: 'Manual' | 'Voice' | 'Photo Detection' | 'Video Detection' | 'Auto Completed';
+  order_index: number;
+  is_required: boolean;
+  is_blocked: boolean;
+  block_reason?: string;
+  estimated_duration?: number;
+  actual_duration?: number;
+  priority: 'low' | 'medium' | 'high' | 'critical';
+  dependency_ids: string[];
+  photo_ids: string[];
+  video_ids: string[];
+  voice_note_urls: string[];
+  ai_detection_confidence?: number;
+  ai_detection_method?: string;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface MediaAttachment {
+  id: string;
+  checklist_item_id: string;
+  media_type: 'Photo' | 'Video' | 'Voice Note';
+  url: string;
+  thumbnail_url?: string;
+  file_name: string;
+  file_size?: number;
+  mime_type?: string;
+  uploaded_at: Date;
+  uploaded_by?: string;
+  ai_analysis_result?: string;
+  ai_confidence?: number;
+  detected_tasks: string[];
+  analysis_completed_at?: Date;
+  duration?: number;
+  frame_count?: number;
+  analyzed_frames?: VideoFrame[];
+}
+
+export interface VideoFrame {
+  timestamp: number;
+  analysis_result: string;
+  confidence: number;
+  detected_items: string[];
+}
+
+export interface ChecklistTemplate {
+  id: string;
+  name: string;
+  description?: string;
+  industry?: string;
+  category?: 'Installation' | 'Inspection' | 'Maintenance' | 'Repair' | 'Safety' | 'Quality Control' | 'Project Setup' | 'Project Closeout' | 'Custom';
+  is_default: boolean;
+  is_custom: boolean;
+  created_by?: string;
+  usage_count: number;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface TemplateItem {
+  id: string;
+  template_id: string;
+  title: string;
+  item_description?: string;
+  order_index: number;
+  is_required: boolean;
+  dependency_ids: string[];
+  estimated_duration?: number;
+  suggested_photos: string[];
+  ai_detection_keywords: string[];
 }
 
 // ML Inference Types

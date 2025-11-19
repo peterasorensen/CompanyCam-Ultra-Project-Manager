@@ -296,8 +296,27 @@ struct ProjectsListView: View {
     }
 
     private func deleteProject(_ project: Project) {
-        withAnimation {
-            modelContext.delete(project)
+        // Delete from backend first, then delete locally if successful
+        Task {
+            do {
+                // Call backend API to delete the project
+                try await ProjectService.shared.deleteProject(id: project.id.uuidString)
+
+                // If backend deletion succeeds, delete from local SwiftData
+                await MainActor.run {
+                    withAnimation {
+                        modelContext.delete(project)
+                    }
+                }
+
+                print("✅ Project deleted successfully from backend and local storage")
+            } catch {
+                print("❌ Failed to delete project from backend: \(error)")
+                // Optionally show an error alert to the user
+                await MainActor.run {
+                    apiLoadError = "Failed to delete project: \(error.localizedDescription)"
+                }
+            }
         }
     }
 

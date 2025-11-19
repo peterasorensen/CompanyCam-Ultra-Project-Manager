@@ -6,13 +6,34 @@
 //
 
 import SwiftUI
+import SwiftData
 
 struct PhotoDetailView: View {
-    let photo: Photo
+    @Bindable var photo: Photo
+    @Environment(\.modelContext) private var modelContext
+    @Query private var checklistItems: [ChecklistItem]
     @State private var showingBoundingBoxes = true
     @State private var selectedAnnotation: PhotoAnnotation?
     @State private var showingTagEditor = false
+    @State private var showingChecklistPicker = false
     @State private var zoomScale: CGFloat = 1.0
+
+    private var attachedChecklistItem: ChecklistItem? {
+        guard let checklistItemId = photo.checklistItemId,
+              let itemUUID = UUID(uuidString: checklistItemId) else {
+            return nil
+        }
+        return checklistItems.first { $0.id == itemUUID }
+    }
+
+    private var projectChecklistItems: [ChecklistItem] {
+        guard let project = photo.project else {
+            return []
+        }
+        return checklistItems.filter { item in
+            item.checklist?.projectId == project.id.uuidString
+        }
+    }
 
     var body: some View {
         ScrollView {
@@ -20,14 +41,9 @@ struct PhotoDetailView: View {
                 // Photo viewer with overlays
                 GeometryReader { geometry in
                     ZStack {
-                        // Main photo (placeholder)
-                        Rectangle()
-                            .fill(Color.gray.opacity(0.3))
-                            .overlay(
-                                Image(systemName: "photo.fill")
-                                    .font(.system(size: 60))
-                                    .foregroundColor(.gray)
-                            )
+                        // Main photo from S3
+                        AsyncS3Image(url: photo.s3Url, contentMode: .fit)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                         // Bounding boxes overlay
                         if showingBoundingBoxes {
@@ -112,6 +128,21 @@ struct PhotoDetailView: View {
                     Divider()
                         .frame(height: 30)
 
+                    Button {
+                        showingChecklistPicker = true
+                    } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: "checklist")
+                                .font(.title3)
+                            Text("Assign")
+                                .font(.caption)
+                        }
+                        .foregroundColor(.blue)
+                    }
+
+                    Divider()
+                        .frame(height: 30)
+
                     ShareLink(item: "Photo") {
                         VStack(spacing: 4) {
                             Image(systemName: "square.and.arrow.up")
@@ -127,6 +158,54 @@ struct PhotoDetailView: View {
 
                 // Photo information
                 VStack(alignment: .leading, spacing: 16) {
+                    // Checklist item assignment
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Checklist Item")
+                            .font(.headline)
+
+                        if let item = attachedChecklistItem {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(item.title)
+                                        .font(.subheadline)
+                                        .fontWeight(.medium)
+
+                                    if let checklistTitle = item.checklist?.title {
+                                        Text(checklistTitle)
+                                            .font(.caption)
+                                            .foregroundColor(.secondary)
+                                    }
+                                }
+
+                                Spacer()
+
+                                Button {
+                                    unassignFromChecklistItem()
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundColor(.red)
+                                }
+                            }
+                            .padding()
+                            .background(Color.blue.opacity(0.1))
+                            .cornerRadius(8)
+                        } else {
+                            Button {
+                                showingChecklistPicker = true
+                            } label: {
+                                HStack {
+                                    Image(systemName: "plus.circle.fill")
+                                    Text("Assign to Checklist Item")
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding()
+                                .background(Color.blue.opacity(0.1))
+                                .foregroundColor(.blue)
+                                .cornerRadius(8)
+                            }
+                        }
+                    }
+
                     // Tags
                     if !photo.tags.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
@@ -252,6 +331,44 @@ struct PhotoDetailView: View {
                 set: { _ in }
             ))
         }
+        .sheet(isPresented: $showingChecklistPicker) {
+            ChecklistItemPickerView(
+                checklistItems: projectChecklistItems,
+                onSelect: { item in
+                    assignToChecklistItem(item)
+                    showingChecklistPicker = false
+                },
+                onCancel: {
+                    showingChecklistPicker = false
+                }
+            )
+        }
+    }
+
+    private func assignToChecklistItem(_ item: ChecklistItem) {
+        // Remove from previous checklist item if any
+        if let previousItemId = photo.checklistItemId,
+           let previousUUID = UUID(uuidString: previousItemId),
+           let previousItem = checklistItems.first(where: { $0.id == previousUUID }) {
+            previousItem.removePhoto(photoId: photo.id.uuidString)
+        }
+
+        // Assign to new checklist item
+        photo.checklistItemId = item.id.uuidString
+        item.addPhoto(photoId: photo.id.uuidString)
+
+        try? modelContext.save()
+    }
+
+    private func unassignFromChecklistItem() {
+        if let checklistItemId = photo.checklistItemId,
+           let itemUUID = UUID(uuidString: checklistItemId),
+           let item = checklistItems.first(where: { $0.id == itemUUID }) {
+            item.removePhoto(photoId: photo.id.uuidString)
+        }
+
+        photo.checklistItemId = nil
+        try? modelContext.save()
     }
 }
 
@@ -433,10 +550,106 @@ struct TagEditorView: View {
     }
 }
 
+struct ChecklistItemPickerView: View {
+    let checklistItems: [ChecklistItem]
+    let onSelect: (ChecklistItem) -> Void
+    let onCancel: () -> Void
+
+    var groupedItems: [String: [ChecklistItem]] {
+        Dictionary(grouping: checklistItems) { item in
+            item.checklist?.title ?? "Uncategorized"
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if checklistItems.isEmpty {
+                    ContentUnavailableView {
+                        Label("No Checklist Items", systemImage: "checklist")
+                    } description: {
+                        Text("Create a checklist with items to assign photos")
+                    }
+                } else {
+                    ForEach(Array(groupedItems.keys.sorted()), id: \.self) { checklistTitle in
+                        Section(checklistTitle) {
+                            ForEach(groupedItems[checklistTitle] ?? []) { item in
+                                Button {
+                                    onSelect(item)
+                                } label: {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(item.title)
+                                                .font(.body)
+                                                .foregroundColor(.primary)
+
+                                            HStack(spacing: 8) {
+                                                // Priority badge
+                                                if item.priority != .medium {
+                                                    HStack(spacing: 4) {
+                                                        Image(systemName: item.priority.icon)
+                                                            .font(.caption2)
+                                                        Text(item.priority.rawValue)
+                                                            .font(.caption2)
+                                                    }
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(Color(item.priority.color).opacity(0.2))
+                                                    .foregroundColor(Color(item.priority.color))
+                                                    .cornerRadius(4)
+                                                }
+
+                                                // Completion status
+                                                if item.isCompleted {
+                                                    HStack(spacing: 2) {
+                                                        Image(systemName: "checkmark.circle.fill")
+                                                            .font(.caption2)
+                                                        Text("Complete")
+                                                            .font(.caption2)
+                                                    }
+                                                    .foregroundColor(.green)
+                                                }
+                                            }
+                                        }
+
+                                        Spacer()
+
+                                        // Photo count badge
+                                        if !item.photoIds.isEmpty {
+                                            Text("\(item.photoIds.count)")
+                                                .font(.caption)
+                                                .fontWeight(.semibold)
+                                                .foregroundColor(.white)
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 4)
+                                                .background(Circle().fill(Color.blue))
+                                        }
+                                    }
+                                    .padding(.vertical, 4)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Assign to Item")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        onCancel()
+                    }
+                }
+            }
+        }
+    }
+}
+
 #Preview {
     NavigationStack {
         PhotoDetailView(photo: Photo(
-            imageName: "sample",
+            s3Url: "https://example.s3.amazonaws.com/sample.jpg",
+            s3Key: "photos/sample.jpg",
             tags: ["Roof", "Damage", "Shingles"],
             detectedObjects: [],
             damageDetected: true,

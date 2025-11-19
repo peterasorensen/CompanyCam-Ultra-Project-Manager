@@ -276,16 +276,66 @@ export class SimpleStack extends cdk.Stack {
       entry: path.join(__dirname, '../../src/functions/photos/get.ts'),
     });
 
+    // Checklist Lambda functions
+    const checklistsListFunction = new nodejs.NodejsFunction(this, 'ChecklistsList', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-checklists-list`,
+      entry: path.join(__dirname, '../../src/functions/checklists/list.ts'),
+    });
+
+    const checklistsGetFunction = new nodejs.NodejsFunction(this, 'ChecklistsGet', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-checklists-get`,
+      entry: path.join(__dirname, '../../src/functions/checklists/get.ts'),
+    });
+
     const checklistsCreateFunction = new nodejs.NodejsFunction(this, 'ChecklistsCreate', {
       ...commonLambdaProps,
       functionName: `${config.environment}-checklists-create`,
-      entry: path.join(__dirname, '../../src/functions/checklists/create.ts'),
+      entry: path.join(__dirname, '../../src/functions/checklists/create-new.ts'),
     });
 
     const checklistsUpdateFunction = new nodejs.NodejsFunction(this, 'ChecklistsUpdate', {
       ...commonLambdaProps,
       functionName: `${config.environment}-checklists-update`,
-      entry: path.join(__dirname, '../../src/functions/checklists/update.ts'),
+      entry: path.join(__dirname, '../../src/functions/checklists/update-new.ts'),
+    });
+
+    const checklistsDeleteFunction = new nodejs.NodejsFunction(this, 'ChecklistsDelete', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-checklists-delete`,
+      entry: path.join(__dirname, '../../src/functions/checklists/delete.ts'),
+    });
+
+    // Checklist Item Lambda functions
+    const checklistItemsCreateFunction = new nodejs.NodejsFunction(this, 'ChecklistItemsCreate', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-checklist-items-create`,
+      entry: path.join(__dirname, '../../src/functions/checklist-items/create.ts'),
+    });
+
+    const checklistItemsUpdateFunction = new nodejs.NodejsFunction(this, 'ChecklistItemsUpdate', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-checklist-items-update`,
+      entry: path.join(__dirname, '../../src/functions/checklist-items/update.ts'),
+    });
+
+    const checklistItemsCompleteFunction = new nodejs.NodejsFunction(this, 'ChecklistItemsComplete', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-checklist-items-complete`,
+      entry: path.join(__dirname, '../../src/functions/checklist-items/complete.ts'),
+    });
+
+    const checklistItemsDeleteFunction = new nodejs.NodejsFunction(this, 'ChecklistItemsDelete', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-checklist-items-delete`,
+      entry: path.join(__dirname, '../../src/functions/checklist-items/delete.ts'),
+    });
+
+    const checklistItemsReorderFunction = new nodejs.NodejsFunction(this, 'ChecklistItemsReorder', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-checklist-items-reorder`,
+      entry: path.join(__dirname, '../../src/functions/checklist-items/reorder.ts'),
     });
 
     const voiceParseProjectFormFunction = new nodejs.NodejsFunction(this, 'VoiceParseProjectForm', {
@@ -374,7 +424,7 @@ export class SimpleStack extends cdk.Stack {
       authorizer,
       authorizationType: apigateway.AuthorizationType.COGNITO,
     });
-    const projectById = projects.addResource('{id}');
+    const projectById = projects.addResource('{projectId}');
     projectById.addMethod('GET', new apigateway.LambdaIntegration(projectsGetFunction), {
       authorizer,
       authorizationType: apigateway.AuthorizationType.COGNITO,
@@ -384,6 +434,17 @@ export class SimpleStack extends cdk.Stack {
       authorizationType: apigateway.AuthorizationType.COGNITO,
     });
     projectById.addMethod('DELETE', new apigateway.LambdaIntegration(projectsDeleteFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
+
+    // Project checklists endpoint
+    const projectChecklists = projectById.addResource('checklists');
+    projectChecklists.addMethod('GET', new apigateway.LambdaIntegration(checklistsListFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
+    projectChecklists.addMethod('POST', new apigateway.LambdaIntegration(checklistsCreateFunction), {
       authorizer,
       authorizationType: apigateway.AuthorizationType.COGNITO,
     });
@@ -410,12 +471,51 @@ export class SimpleStack extends cdk.Stack {
       authorizationType: apigateway.AuthorizationType.COGNITO,
     });
 
+    // Checklist endpoints
     const checklists = api.root.addResource('checklists');
-    checklists.addMethod('POST', new apigateway.LambdaIntegration(checklistsCreateFunction), {
+
+    const checklistById = checklists.addResource('{id}');
+    checklistById.addMethod('GET', new apigateway.LambdaIntegration(checklistsGetFunction), {
       authorizer,
       authorizationType: apigateway.AuthorizationType.COGNITO,
     });
-    checklists.addResource('{id}').addMethod('PUT', new apigateway.LambdaIntegration(checklistsUpdateFunction), {
+    checklistById.addMethod('PUT', new apigateway.LambdaIntegration(checklistsUpdateFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
+    checklistById.addMethod('DELETE', new apigateway.LambdaIntegration(checklistsDeleteFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
+
+    // Checklist items endpoints
+    const checklistItemsResource = checklistById.addResource('items');
+    checklistItemsResource.addMethod('POST', new apigateway.LambdaIntegration(checklistItemsCreateFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
+
+    const checklistItems = api.root.addResource('checklist-items');
+
+    const checklistItemById = checklistItems.addResource('{id}');
+    checklistItemById.addMethod('PUT', new apigateway.LambdaIntegration(checklistItemsUpdateFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
+    checklistItemById.addMethod('DELETE', new apigateway.LambdaIntegration(checklistItemsDeleteFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
+
+    const checklistItemComplete = checklistItemById.addResource('complete');
+    checklistItemComplete.addMethod('POST', new apigateway.LambdaIntegration(checklistItemsCompleteFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
+
+    // Checklist item reorder endpoint
+    const checklistItemReorder = checklistItems.addResource('reorder');
+    checklistItemReorder.addMethod('POST', new apigateway.LambdaIntegration(checklistItemsReorderFunction), {
       authorizer,
       authorizationType: apigateway.AuthorizationType.COGNITO,
     });

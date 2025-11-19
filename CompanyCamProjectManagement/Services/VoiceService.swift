@@ -126,4 +126,41 @@ actor VoiceService {
         return VoiceProjectFormResult(from: response.data.mergedData)
     }
 
+    /// Simple transcription for voice commands (no structured data extraction)
+    /// Returns just the transcribed text from the audio
+    func transcribeAudio(audioData: Data) async throws -> String {
+        print("🎤 Transcribing audio...")
+        print("🎤 Audio data size: \(audioData.count) bytes")
+
+        // Convert audio to base64
+        let base64Audio = audioData.base64EncodedString()
+        print("🎤 Base64 audio length: \(base64Audio.count) characters")
+
+        let endpoint = APIEndpoint.custom(path: "/audio/transcribe")
+
+        struct AudioTranscribeRequest: Codable {
+            let audioData: String
+            let existingData: String? // Send null for simple transcription
+        }
+
+        let request = AudioTranscribeRequest(
+            audioData: base64Audio,
+            existingData: nil
+        )
+
+        struct Response: Codable {
+            let data: AudioTranscribeResponse
+        }
+
+        let response: Response = try await apiClient.request(
+            endpoint,
+            method: .post,
+            body: request
+        )
+
+        print("✅ Transcription: \(response.data.transcript)")
+
+        return response.data.transcript
+    }
+
 }

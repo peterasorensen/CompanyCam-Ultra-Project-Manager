@@ -60,7 +60,13 @@ final class ChecklistItem {
     var attachments: [MediaAttachment]
 
     // Voice notes
-    var voiceNoteURLs: [String]
+    var voiceNoteURLs: [String] = []
+
+    // Photo IDs associated with this checklist item
+    var photoIds: [String] = []
+
+    // Video IDs associated with this checklist item
+    var videoIds: [String] = []
 
     // AI detection confidence
     var aiDetectionConfidence: Double?
@@ -68,6 +74,10 @@ final class ChecklistItem {
 
     // Parent relationship
     var checklist: Checklist?
+
+    // Sync metadata
+    var lastSyncedAt: Date?
+    var needsSync: Bool = true
 
     init(
         id: UUID = UUID(),
@@ -89,6 +99,8 @@ final class ChecklistItem {
         self.dependencyIds = dependencyIds
         self.attachments = []
         self.voiceNoteURLs = []
+        self.photoIds = []
+        self.videoIds = []
         self.createdAt = Date()
         self.updatedAt = Date()
     }
@@ -135,6 +147,30 @@ final class ChecklistItem {
         updatedAt = Date()
     }
 
+    func addPhoto(photoId: String) {
+        if !photoIds.contains(photoId) {
+            photoIds.append(photoId)
+            updatedAt = Date()
+        }
+    }
+
+    func removePhoto(photoId: String) {
+        photoIds.removeAll { $0 == photoId }
+        updatedAt = Date()
+    }
+
+    func addVideo(videoId: String) {
+        if !videoIds.contains(videoId) {
+            videoIds.append(videoId)
+            updatedAt = Date()
+        }
+    }
+
+    func removeVideo(videoId: String) {
+        videoIds.removeAll { $0 == videoId }
+        updatedAt = Date()
+    }
+
     // Helper methods for camera integration
     func getProjectId() -> String? {
         return checklist?.projectId
@@ -142,6 +178,21 @@ final class ChecklistItem {
 
     func getChecklistId() -> String? {
         return checklist?.id.uuidString
+    }
+
+    func getChecklistItemId() -> String {
+        return id.uuidString
+    }
+
+    func markNeedsSync() {
+        needsSync = true
+        updatedAt = Date()
+        checklist?.markNeedsSync()
+    }
+
+    func markSynced() {
+        needsSync = false
+        lastSyncedAt = Date()
     }
 }
 

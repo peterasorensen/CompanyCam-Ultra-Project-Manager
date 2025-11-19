@@ -198,6 +198,7 @@ struct InsuranceReportView: View {
                 }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("Insurance Report")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showingPreview) {
@@ -236,15 +237,14 @@ struct DamagePhotoCard: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .topTrailing) {
-                // Photo placeholder
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(Color.gray.opacity(0.2))
-                    .frame(width: 150, height: 150)
-                    .overlay(
-                        Image(systemName: "photo")
-                            .font(.largeTitle)
-                            .foregroundColor(.gray)
-                    )
+                // Photo display from S3
+                S3ImageThumbnail(
+                    url: photo.s3Url,
+                    size: CGSize(width: 150, height: 150)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                        )
+                }
 
                 // Selection indicator
                 Button(action: onToggle) {
@@ -312,89 +312,18 @@ struct ReportPreviewView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var isExporting = false
+    @State private var showingPrintView = false
+    @State private var showingShareSheet = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    // Report header
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(reportType.title)
-                            .font(.title)
-                            .fontWeight(.bold)
-
-                        Text("Generated: \(Date(), style: .date)")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                    .padding()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.blue.opacity(0.1))
-
-                    // Project information
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Project Details")
-                            .font(.headline)
-
-                        DetailGrid(items: [
-                            ("Project Name", project.name),
-                            ("Client", project.clientName),
-                            ("Address", project.address),
-                            ("Industry", project.industry),
-                            ("Date", project.createdDate.formatted(date: .long, time: .omitted))
-                        ])
-                    }
-                    .padding()
-
-                    // Photos section
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Documentation (\(selectedPhotos.count) photos)")
-                            .font(.headline)
-
-                        LazyVGrid(columns: [
-                            GridItem(.adaptive(minimum: 100))
-                        ], spacing: 12) {
-                            ForEach(0..<selectedPhotos.count, id: \.self) { index in
-                                RoundedRectangle(cornerRadius: 8)
-                                    .fill(Color.gray.opacity(0.2))
-                                    .aspectRatio(1, contentMode: .fit)
-                                    .overlay(
-                                        Image(systemName: "photo")
-                                            .foregroundColor(.gray)
-                                    )
-                            }
-                        }
-                    }
-                    .padding()
-
-                    // Description
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Description")
-                            .font(.headline)
-
-                        Text(description)
-                            .font(.body)
-                            .foregroundColor(.secondary)
-                    }
-                    .padding()
-
-                    // Cost
-                    if estimatedCost > 0 {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("Estimated Cost")
-                                .font(.headline)
-
-                            Text("$\(Int(estimatedCost))")
-                                .font(.largeTitle)
-                                .fontWeight(.bold)
-                                .foregroundColor(.blue)
-                        }
-                        .padding()
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.green.opacity(0.1))
-                        .cornerRadius(12)
-                        .padding(.horizontal)
-                    }
+                    reportHeaderSection
+                    projectDetailsSection
+                    photosSection
+                    descriptionSection
+                    costSection
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -430,22 +359,349 @@ struct ReportPreviewView: View {
                 }
             }
         }
+        .shareSheet(isPresented: $showingShareSheet, items: [reportText])
+        .overlay(pdfExportingOverlay)
+    }
+
+    @ViewBuilder
+    private var reportHeaderSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(reportType.title)
+                .font(.title)
+                .fontWeight(.bold)
+
+            Text("Generated: \(Date(), style: .date)")
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.blue.opacity(0.1))
+    }
+
+    @ViewBuilder
+    private var projectDetailsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Project Details")
+                .font(.headline)
+
+            DetailGrid(items: [
+                ("Project Name", project.name),
+                ("Client", project.clientName),
+                ("Address", project.address),
+                ("Industry", project.industry),
+                ("Date", project.createdDate.formatted(date: .long, time: .omitted))
+            ])
+        }
+        .padding()
+    }
+
+    @ViewBuilder
+    private var photosSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Documentation (\(selectedPhotos.count) photos)")
+                .font(.headline)
+
+            if !selectedPhotos.isEmpty {
+                photoGrid
+                if selectedPhotos.count > 6 {
+                    Text("+ \(selectedPhotos.count - 6) more photos")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            } else {
+                Text("No photos selected")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+        }
+        .padding()
+    }
+
+    @ViewBuilder
+    private var photoGrid: some View {
+        let columns = [
+            GridItem(.flexible()),
+            GridItem(.flexible())
+        ]
+
+        LazyVGrid(columns: columns, spacing: 12) {
+            ForEach(Array(selectedPhotos.prefix(6)), id: \.self) { photoId in
+                if let photo = project.photos.first(where: { $0.id == photoId }) {
+                    photoCard(for: photo)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func photoCard(for photo: Photo) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            AsyncS3Image(url: photo.s3Url, contentMode: .fill)
+                .frame(height: 120)
+                .clipped()
+                .cornerRadius(8)
+
+            if photo.damageDetected {
+                HStack(spacing: 4) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption2)
+                    Text("Damage")
+                        .font(.caption2)
+                }
+                .foregroundColor(.red)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var descriptionSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Description")
+                .font(.headline)
+
+            Text(description)
+                .font(.body)
+                .foregroundColor(.secondary)
+        }
+        .padding()
+    }
+
+    @ViewBuilder
+    private var costSection: some View {
+        if estimatedCost > 0 {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Estimated Cost")
+                    .font(.headline)
+
+                Text("$\(Int(estimatedCost))")
+                    .font(.largeTitle)
+                    .fontWeight(.bold)
+                    .foregroundColor(.blue)
+            }
+            .padding()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.green.opacity(0.1))
+            .cornerRadius(12)
+            .padding(.horizontal)
+        }
+    }
+
+    @ViewBuilder
+    private var pdfExportingOverlay: some View {
+        Group {
+            if isExporting {
+                ZStack {
+                    Color.black.opacity(0.3)
+                        .ignoresSafeArea()
+
+                    VStack(spacing: 16) {
+                        ProgressView()
+                            .scaleEffect(1.5)
+                            .progressViewStyle(CircularProgressViewStyle(tint: .white))
+
+                        Text("Generating PDF...")
+                            .font(.headline)
+                            .foregroundColor(.white)
+                    }
+                    .padding(30)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16)
+                            .fill(Color(.systemGray))
+                    )
+                }
+            }
+        }
     }
 
     private func exportAsPDF() {
         isExporting = true
-        // PDF export logic would go here
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+
+        Task { @MainActor in
+            let reportContent = reportContentView()
+
+            // Use multi-page PDF generation for better handling of long content
+            guard let pdfData = PDFService.generateMultiPagePDF(from: reportContent) else {
+                isExporting = false
+                return
+            }
+
+            // Present share sheet
+            guard let viewController = getTopViewController() else {
+                isExporting = false
+                return
+            }
+
+            let fileName = "\(reportType.title.replacingOccurrences(of: " ", with: "_"))_\(project.name)_\(Date().formatted(date: .abbreviated, time: .omitted))"
+            PDFService.sharePDF(pdfData, fileName: fileName, from: viewController)
+
             isExporting = false
         }
     }
 
     private func shareReport() {
-        // Share sheet logic
+        showingShareSheet = true
     }
 
     private func printReport() {
-        // Print logic
+        let reportContent = reportContentView()
+        PrintAction.print(view: reportContent, jobName: "\(reportType.title) - \(project.name)")
+    }
+
+    var reportText: String {
+        ReportTextGenerator.generateInsuranceReportText(
+            reportType: reportType,
+            project: project,
+            selectedPhotos: selectedPhotos,
+            description: description,
+            estimatedCost: estimatedCost
+        )
+    }
+
+    @ViewBuilder
+    private func reportContentView() -> some View {
+        VStack(alignment: .leading, spacing: 24) {
+            pdfReportHeaderSection
+            pdfProjectDetailsSection
+            pdfPhotosSection
+            pdfDescriptionSection
+            pdfCostSection
+            Spacer(minLength: 40)
+        }
+        .frame(maxWidth: 540)
+        .padding(.horizontal, 20)
+        .background(Color.white)
+    }
+
+    @ViewBuilder
+    private var pdfReportHeaderSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(reportType.title)
+                .font(.title)
+                .fontWeight(.bold)
+                .foregroundColor(.black)
+
+            Text("Generated: \(Date(), style: .date)")
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.blue.opacity(0.1))
+    }
+
+    @ViewBuilder
+    private var pdfProjectDetailsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Project Details")
+                .font(.headline)
+                .foregroundColor(.black)
+
+            DetailGrid(items: [
+                ("Project Name", project.name),
+                ("Client", project.clientName),
+                ("Address", project.address),
+                ("Industry", project.industry),
+                ("Date", project.createdDate.formatted(date: .long, time: .omitted))
+            ])
+        }
+        .padding()
+    }
+
+    @ViewBuilder
+    private var pdfPhotosSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Documentation (\(selectedPhotos.count) photos)")
+                .font(.headline)
+                .foregroundColor(.black)
+
+            if !selectedPhotos.isEmpty {
+                pdfPhotoGrid
+                if selectedPhotos.count > 6 {
+                    Text("+ \(selectedPhotos.count - 6) more photos")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .padding(.top, 4)
+                }
+            } else {
+                Text("Photos are included in this report. See printed pages for photo documentation.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+        }
+        .padding()
+    }
+
+    @ViewBuilder
+    private var pdfPhotoGrid: some View {
+        let columns = [
+            GridItem(.flexible()),
+            GridItem(.flexible())
+        ]
+
+        LazyVGrid(columns: columns, spacing: 12) {
+            ForEach(Array(selectedPhotos.prefix(6)), id: \.self) { photoId in
+                if let photo = project.photos.first(where: { $0.id == photoId }) {
+                    pdfPhotoCard(for: photo)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func pdfPhotoCard(for photo: Photo) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            AsyncS3Image(url: photo.s3Url, contentMode: .fill)
+                .frame(width: 240, height: 180)
+                .clipped()
+                .cornerRadius(8)
+
+            if photo.damageDetected {
+                HStack(spacing: 4) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption2)
+                    Text("Damage")
+                        .font(.caption2)
+                }
+                .foregroundColor(.red)
+                .padding(.leading, 4)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var pdfDescriptionSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Description")
+                .font(.headline)
+                .foregroundColor(.black)
+
+            Text(description.isEmpty ? "No description provided" : description)
+                .font(.body)
+                .foregroundColor(.secondary)
+        }
+        .padding()
+    }
+
+    @ViewBuilder
+    private var pdfCostSection: some View {
+        if estimatedCost > 0 {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Estimated Cost")
+                    .font(.headline)
+                    .foregroundColor(.black)
+
+                Text("$\(Int(estimatedCost))")
+                    .font(.largeTitle)
+                    .fontWeight(.bold)
+                    .foregroundColor(.blue)
+            }
+            .padding()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.green.opacity(0.1))
+            .cornerRadius(12)
+            .padding(.horizontal)
+        }
     }
 }
 
@@ -770,6 +1026,7 @@ struct DeliveryConfirmationView: View {
                 }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("Delivery Confirmation")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showingPreview) {
@@ -805,14 +1062,12 @@ struct MaterialPhotoCard: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .topTrailing) {
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(Color.gray.opacity(0.2))
-                    .frame(width: 150, height: 150)
-                    .overlay(
-                        Image(systemName: "cube.box.fill")
-                            .font(.largeTitle)
-                            .foregroundColor(.gray)
-                    )
+                // Photo display from S3
+                S3ImageThumbnail(
+                    url: photo.s3Url,
+                    size: CGSize(width: 150, height: 150)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 12))
 
                 Button(action: onToggle) {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
@@ -868,6 +1123,7 @@ struct DeliveryReportPreviewView: View {
     let notes: String
 
     @Environment(\.dismiss) private var dismiss
+    @State private var showingShareSheet = false
 
     var statusColor: Color {
         switch status {
@@ -1095,12 +1351,221 @@ struct DeliveryReportPreviewView: View {
                         } label: {
                             Label("Email to Supplier", systemImage: "envelope")
                         }
+
+                        Button {
+                            printReport()
+                        } label: {
+                            Label("Print", systemImage: "printer")
+                        }
                     } label: {
                         Image(systemName: "square.and.arrow.up")
                     }
                 }
             }
+        
+        .shareSheet(isPresented: $showingShareSheet, items: [reportText])
+    }
+
+    var reportText: String {
+        ReportTextGenerator.generateDeliveryReportText(
+            project: project,
+            materialType: materialType,
+            supplierName: supplierName,
+            poNumber: poNumber,
+            expectedQuantity: expectedQuantity,
+            actualQuantity: actualQuantity,
+            deliveryDate: deliveryDate,
+            status: status,
+            notes: notes
+        )
+    }
+    }
+
+    private func printReport() {
+        let reportContent = reportContentView()
+        PrintAction.print(view: reportContent, jobName: "Delivery Confirmation - \(project.name)")
+    }
+
+    @ViewBuilder
+    private func reportContentView() -> some View {
+        VStack(alignment: .leading, spacing: 24) {
+            // Report header
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Delivery Confirmation Report")
+                    .font(.title)
+                    .fontWeight(.bold)
+
+                HStack {
+                    Text("Generated: \(Date(), style: .date)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    HStack {
+                        Circle()
+                            .fill(statusColor)
+                            .frame(width: 8, height: 8)
+                        Text(status.rawValue)
+                            .font(.caption)
+                            .fontWeight(.medium)
+                            .foregroundColor(statusColor)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(statusColor.opacity(0.2))
+                    .cornerRadius(12)
+                }
+            }
+            .padding()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.green.opacity(0.1))
+
+            // Project information
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Project Details")
+                    .font(.headline)
+
+                DetailGrid(items: [
+                    ("Project Name", project.name),
+                    ("Client", project.clientName.isEmpty ? "Not specified" : project.clientName),
+                    ("Address", project.address.isEmpty ? "Not specified" : project.address),
+                    ("Industry", project.industry)
+                ])
+            }
+            .padding()
+
+            // Delivery information
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Delivery Details")
+                    .font(.headline)
+
+                DetailGrid(items: [
+                    ("Material Type", materialType),
+                    ("Supplier", supplierName),
+                    ("PO Number", poNumber.isEmpty ? "Not specified" : poNumber),
+                    ("Delivery Date", deliveryDate.formatted(date: .long, time: .omitted)),
+                    ("Expected Quantity", expectedQuantity.isEmpty ? "Not specified" : expectedQuantity),
+                    ("Actual Quantity", actualQuantity.isEmpty ? "Not specified" : actualQuantity)
+                ])
+            }
+            .padding()
+
+            // Quantity comparison
+            if !expectedQuantity.isEmpty && !actualQuantity.isEmpty,
+               let expected = Int(expectedQuantity),
+               let actual = Int(actualQuantity) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Quantity Verification")
+                        .font(.headline)
+
+                    HStack(spacing: 20) {
+                        VStack {
+                            Text("\(expected)")
+                                .font(.title)
+                                .fontWeight(.bold)
+                            Text("Expected")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding()
+                        .background(Color.gray.opacity(0.1))
+                        .cornerRadius(12)
+
+                        Image(systemName: expected == actual ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .font(.title2)
+                            .foregroundColor(expected == actual ? .green : .orange)
+
+                        VStack {
+                            Text("\(actual)")
+                                .font(.title)
+                                .fontWeight(.bold)
+                            Text("Actual")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding()
+                        .background(Color.gray.opacity(0.1))
+                        .cornerRadius(12)
+                    }
+
+                    if expected != actual {
+                        HStack {
+                            Image(systemName: "info.circle")
+                                .foregroundColor(.orange)
+                            Text("Discrepancy of \(abs(expected - actual)) units detected")
+                                .font(.subheadline)
+                                .foregroundColor(.orange)
+                        }
+                        .padding()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.orange.opacity(0.1))
+                        .cornerRadius(8)
+                    }
+                }
+                .padding()
+            }
+
+            // Photos section
+            if !selectedPhotos.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Delivery Documentation (\(selectedPhotos.count) photos)")
+                        .font(.headline)
+
+                    Text("Photos are included in this report. See printed pages for photo documentation.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                .padding()
+            }
+
+            // Notes
+            if !notes.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Delivery Notes")
+                        .font(.headline)
+
+                    Text(notes)
+                        .font(.body)
+                        .foregroundColor(.secondary)
+                }
+                .padding()
+            }
+
+            // Signature section
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Confirmation")
+                    .font(.headline)
+
+                VStack(spacing: 16) {
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text("Receiver Signature")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            Rectangle()
+                                .stroke(Color.gray.opacity(0.3), lineWidth: 1)
+                                .frame(height: 60)
+                        }
+
+                        VStack(alignment: .leading) {
+                            Text("Date")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            Rectangle()
+                                .stroke(Color.gray.opacity(0.3), lineWidth: 1)
+                                .frame(height: 60)
+                        }
+                        .frame(width: 120)
+                    }
+                }
+                .padding()
+                .background(Color.gray.opacity(0.05))
+                .cornerRadius(8)
+            }
+            .padding()
         }
+        .frame(maxWidth: 540)
     }
 }
 
@@ -1383,6 +1848,7 @@ struct MaterialEstimationView: View {
                 }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("Material Estimation")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showingPreview) {
@@ -1410,14 +1876,12 @@ struct EstimationPhotoCard: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .topTrailing) {
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(Color.gray.opacity(0.2))
-                    .frame(width: 150, height: 150)
-                    .overlay(
-                        Image(systemName: "ruler")
-                            .font(.largeTitle)
-                            .foregroundColor(.gray)
-                    )
+                // Photo display from S3
+                S3ImageThumbnail(
+                    url: photo.s3Url,
+                    size: CGSize(width: 150, height: 150)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 12))
 
                 Button(action: onToggle) {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
@@ -1470,6 +1934,7 @@ struct MaterialEstimationPreviewView: View {
     let notes: String
 
     @Environment(\.dismiss) private var dismiss
+    @State private var showingShareSheet = false
 
     var totalWithWaste: Double {
         estimatedArea * (1 + wasteFactor / 100)
@@ -1661,12 +2126,178 @@ struct MaterialEstimationPreviewView: View {
                         } label: {
                             Label("Create Material Order", systemImage: "cart")
                         }
+
+                        Button {
+                            printReport()
+                        } label: {
+                            Label("Print", systemImage: "printer")
+                        }
                     } label: {
                         Image(systemName: "square.and.arrow.up")
                     }
                 }
             }
+        
+        .shareSheet(isPresented: $showingShareSheet, items: [reportText])
+    }
+
+    var reportText: String {
+        ReportTextGenerator.generateMaterialEstimationText(
+            project: project,
+            materialCategory: materialCategory,
+            measurementUnit: measurementUnit,
+            estimatedArea: estimatedArea,
+            wasteFactor: wasteFactor,
+            notes: notes
+        )
+    }
+}
+
+    private func printReport() {
+        let reportContent = reportContentView()
+        PrintAction.print(view: reportContent, jobName: "Material Estimation - \(project.name)")
+    }
+
+    @ViewBuilder
+    private func reportContentView() -> some View {
+        VStack(alignment: .leading, spacing: 24) {
+            // Report header
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Material Estimation Report")
+                    .font(.title)
+                    .fontWeight(.bold)
+
+                Text("Generated: \(Date(), style: .date)")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            .padding()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.orange.opacity(0.1))
+
+            // Project information
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Project Details")
+                    .font(.headline)
+
+                DetailGrid(items: [
+                    ("Project Name", project.name),
+                    ("Client", project.clientName.isEmpty ? "Not specified" : project.clientName),
+                    ("Address", project.address.isEmpty ? "Not specified" : project.address),
+                    ("Industry", project.industry)
+                ])
+            }
+            .padding()
+
+            // Material estimation
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Estimation Details")
+                    .font(.headline)
+
+                DetailGrid(items: [
+                    ("Material Category", materialCategory),
+                    ("Measurement Unit", measurementUnit),
+                    ("Base Quantity", String(format: "%.2f %@", estimatedArea, measurementUnit)),
+                    ("Waste Factor", "\(Int(wasteFactor))%"),
+                    ("Total Required", String(format: "%.2f %@", totalWithWaste, measurementUnit))
+                ])
+            }
+            .padding()
+
+            // Visual breakdown
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Quantity Breakdown")
+                    .font(.headline)
+
+                VStack(spacing: 16) {
+                    // Base material
+                    HStack {
+                        Text("Base Material")
+                            .font(.subheadline)
+                        Spacer()
+                        Text(String(format: "%.2f", estimatedArea))
+                            .font(.title3)
+                            .fontWeight(.bold)
+                    }
+
+                    // Waste allowance
+                    HStack {
+                        Text("Waste Allowance (\(Int(wasteFactor))%)")
+                            .font(.subheadline)
+                        Spacer()
+                        Text(String(format: "%.2f", estimatedArea * wasteFactor / 100))
+                            .font(.title3)
+                            .fontWeight(.bold)
+                    }
+
+                    Divider()
+
+                    // Total
+                    HStack {
+                        Text("Total Required")
+                            .font(.headline)
+                        Spacer()
+                        VStack(alignment: .trailing) {
+                            Text(String(format: "%.2f", totalWithWaste))
+                                .font(.largeTitle)
+                                .fontWeight(.bold)
+                                .foregroundColor(.orange)
+                            Text(measurementUnit)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
+                .padding()
+                .background(Color.gray.opacity(0.05))
+                .cornerRadius(12)
+            }
+            .padding()
+
+            // Photos section
+            if !selectedPhotos.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Reference Photos (\(selectedPhotos.count))")
+                        .font(.headline)
+
+                    Text("Photos are included in this report. See printed pages for photo documentation.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                .padding()
+            }
+
+            // Notes
+            if !notes.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Additional Notes")
+                        .font(.headline)
+
+                    Text(notes)
+                        .font(.body)
+                        .foregroundColor(.secondary)
+                }
+                .padding()
+            }
+
+            // Disclaimer
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: "info.circle")
+                        .foregroundColor(.blue)
+                    Text("Estimation Disclaimer")
+                        .font(.headline)
+                }
+                Text("This estimate is based on AI analysis and photo measurements. Actual material requirements may vary based on site conditions, installation method, and other factors. Professional verification is recommended.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            .padding()
+            .background(Color.blue.opacity(0.1))
+            .cornerRadius(12)
+            .padding()
         }
+        .frame(maxWidth: 540)
     }
 }
 
@@ -1870,6 +2501,7 @@ struct ProjectSummaryView: View {
                 }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("Project Summary")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showingPreview) {
@@ -1958,6 +2590,7 @@ struct ProjectSummaryPreviewView: View {
     let includeFinancials: Bool
 
     @Environment(\.dismiss) private var dismiss
+    @State private var showingShareSheet = false
 
     var body: some View {
         NavigationStack {
@@ -2206,7 +2839,7 @@ struct ProjectSummaryPreviewView: View {
                         }
 
                         Button {
-                            // Print report
+                            printReport()
                         } label: {
                             Label("Print", systemImage: "printer")
                         }
@@ -2215,7 +2848,237 @@ struct ProjectSummaryPreviewView: View {
                     }
                 }
             }
+
+        .shareSheet(isPresented: $showingShareSheet, items: [reportText])
+    }
+
+    var reportText: String {
+        ReportTextGenerator.generateProjectSummaryText(
+            project: project,
+            dateRange: dateRange,
+            includePhotos: includePhotos,
+            includeChecklists: includeChecklists,
+            includeFinancials: includeFinancials
+        )
+    }
+    }
+
+    private func printReport() {
+        let reportContent = reportContentView()
+        PrintAction.print(view: reportContent, jobName: "Project Summary - \(project.name)")
+    }
+
+    @ViewBuilder
+    private func reportContentView() -> some View {
+        VStack(alignment: .leading, spacing: 24) {
+            // Report header
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Project Summary Report")
+                    .font(.title)
+                    .fontWeight(.bold)
+
+                HStack {
+                    Text("Generated: \(Date(), style: .date)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    HStack {
+                        Circle()
+                            .fill(statusColor(for: project.status))
+                            .frame(width: 8, height: 8)
+                        Text(project.status.rawValue)
+                            .font(.caption)
+                            .fontWeight(.medium)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(statusColor(for: project.status).opacity(0.2))
+                    .cornerRadius(12)
+                }
+
+                Text("Period: \(dateRange.rawValue)")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            .padding()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.purple.opacity(0.1))
+
+            // Project information
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Project Details")
+                    .font(.headline)
+
+                DetailGrid(items: [
+                    ("Project Name", project.name),
+                    ("Client", project.clientName.isEmpty ? "Not specified" : project.clientName),
+                    ("Address", project.address.isEmpty ? "Not specified" : project.address),
+                    ("Industry", project.industry),
+                    ("Created Date", project.createdDate.formatted(date: .long, time: .omitted)),
+                    ("Overall Progress", "\(Int(project.progressPercentage))%")
+                ])
+            }
+            .padding()
+
+            // Progress overview
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Progress Overview")
+                    .font(.headline)
+
+                VStack(spacing: 16) {
+                    HStack {
+                        Text("Overall Completion")
+                            .font(.subheadline)
+                        Spacer()
+                        Text("\(Int(project.progressPercentage))%")
+                            .font(.title2)
+                            .fontWeight(.bold)
+                            .foregroundColor(.purple)
+                    }
+
+                    HStack(spacing: 12) {
+                        VStack(spacing: 4) {
+                            Text("\(project.photos.count)")
+                                .font(.title3)
+                                .fontWeight(.bold)
+                                .foregroundColor(.green)
+                            Text("Photos")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+
+                        VStack(spacing: 4) {
+                            Text("\(project.checklists.count)")
+                                .font(.title3)
+                                .fontWeight(.bold)
+                                .foregroundColor(.orange)
+                            Text("Checklists")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+
+                        VStack(spacing: 4) {
+                            Text("\(project.checklists.reduce(0) { $0 + $1.totalItems })")
+                                .font(.title3)
+                                .fontWeight(.bold)
+                                .foregroundColor(.blue)
+                            Text("Total Tasks")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+                .padding()
+                .background(Color.gray.opacity(0.05))
+                .cornerRadius(12)
+            }
+            .padding()
+
+            // Checklists section
+            if includeChecklists && !project.checklists.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Checklist Status")
+                        .font(.headline)
+
+                    ForEach(project.checklists) { checklist in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text(checklist.title)
+                                    .font(.subheadline)
+                                    .fontWeight(.medium)
+                                Spacer()
+                                Text("\(Int(checklist.progressPercentage))%")
+                                    .font(.subheadline)
+                                    .fontWeight(.bold)
+                                    .foregroundColor(.orange)
+                            }
+
+                            HStack {
+                                Text("\(checklist.completedItems) of \(checklist.totalItems) tasks completed")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                Spacer()
+                                if checklist.isArchived {
+                                    Text("Archived")
+                                        .font(.caption)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.gray.opacity(0.2))
+                                        .cornerRadius(4)
+                                }
+                            }
+                        }
+                        .padding()
+                        .background(Color.orange.opacity(0.05))
+                        .cornerRadius(8)
+                    }
+                }
+                .padding()
+            }
+
+            // Photos section
+            if includePhotos && !project.photos.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Photo Documentation (\(project.photos.count) photos)")
+                        .font(.headline)
+
+                    Text("Photos are included in this report. See printed pages for photo documentation.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                .padding()
+            }
+
+            // Financial section
+            if includeFinancials {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Financial Summary")
+                        .font(.headline)
+
+                    VStack(spacing: 12) {
+                        HStack {
+                            Text("Estimated Value")
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                            Spacer()
+                            Text("$\(Int(project.estimatedValue))")
+                                .font(.title3)
+                                .fontWeight(.bold)
+                                .foregroundColor(.green)
+                        }
+
+                        HStack {
+                            Text("Project Duration")
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                            Spacer()
+                            Text("\(Calendar.current.dateComponents([.day], from: project.createdDate, to: Date()).day ?? 0) days")
+                                .font(.subheadline)
+                                .fontWeight(.medium)
+                        }
+                    }
+                    .padding()
+                    .background(Color.green.opacity(0.1))
+                    .cornerRadius(12)
+                }
+                .padding()
+            }
+
+            // Summary notes
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Project Description")
+                    .font(.headline)
+
+                Text(project.descriptionText.isEmpty ? "No description provided" : project.descriptionText)
+                    .font(.body)
+                    .foregroundColor(.secondary)
+            }
+            .padding()
         }
+        .frame(maxWidth: 540)
     }
 
     func statusColor(for status: ProjectStatus) -> Color {

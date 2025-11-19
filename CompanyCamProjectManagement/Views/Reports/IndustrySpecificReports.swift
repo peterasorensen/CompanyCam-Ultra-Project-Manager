@@ -308,6 +308,7 @@ struct RoofingInspectionReportView: View {
                 }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("Roofing Inspection")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showingPreview) {
@@ -353,14 +354,22 @@ struct InspectionPhotoCard: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .topTrailing) {
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(Color.gray.opacity(0.2))
-                    .frame(width: 150, height: 150)
-                    .overlay(
-                        Image(systemName: "house.fill")
-                            .font(.largeTitle)
-                            .foregroundColor(.gray)
-                    )
+                // Photo display from S3
+                S3ImageThumbnail(
+                    url: photo.s3Url,
+                    size: CGSize(width: 150, height: 150)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(Color.gray.opacity(0.2))
+                        .frame(width: 150, height: 150)
+                        .overlay(
+                            Image(systemName: "house.fill")
+                                .font(.largeTitle)
+                                .foregroundColor(.gray)
+                        )
+                }
 
                 Button(action: onToggle) {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
@@ -415,6 +424,7 @@ struct RoofingInspectionPreviewView: View {
     let selectedPhotos: [UUID]
 
     @Environment(\.dismiss) private var dismiss
+    @State private var showingShareSheet = false
 
     var urgencyColor: Color {
         switch urgency {
@@ -643,12 +653,194 @@ struct RoofingInspectionPreviewView: View {
                         } label: {
                             Label("Send to Insurance", systemImage: "building.columns")
                         }
+
+                        Button {
+                            printReport()
+                        } label: {
+                            Label("Print", systemImage: "printer")
+                        }
                     } label: {
                         Image(systemName: "square.and.arrow.up")
                     }
                 }
             }
         }
+        .shareSheet(isPresented: $showingShareSheet, items: [reportText])
+    }
+
+    private var reportText: String {
+        ReportTextGenerator.generateRoofingInspectionText(
+            project: project,
+            inspectionDate: inspectionDate,
+            roofType: roofType,
+            roofAge: roofAge,
+            condition: condition,
+            urgency: urgency,
+            damageNotes: damageNotes,
+            recommendations: recommendations,
+            estimatedCost: estimatedCost
+        )
+    }
+
+    private func printReport() {
+        let reportContent = reportContentView()
+        PrintAction.print(view: reportContent, jobName: "Roofing Inspection - \(project.name)")
+    }
+
+    @ViewBuilder
+    private func reportContentView() -> some View {
+        VStack(alignment: .leading, spacing: 24) {
+            // Report header
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: "house.fill")
+                        .foregroundColor(.red)
+                    Text("Roofing Inspection Report")
+                        .font(.title)
+                        .fontWeight(.bold)
+                }
+
+                Text("Professional Assessment")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+
+                HStack {
+                    Text("Inspection Date: \(inspectionDate, style: .date)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    HStack {
+                        Circle()
+                            .fill(urgencyColor)
+                            .frame(width: 8, height: 8)
+                        Text(urgency + " Priority")
+                            .font(.caption)
+                            .fontWeight(.medium)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(urgencyColor.opacity(0.2))
+                    .cornerRadius(12)
+                }
+            }
+            .padding()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.red.opacity(0.1))
+
+            // Property information
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Property Details")
+                    .font(.headline)
+
+                DetailGrid(items: [
+                    ("Project Name", project.name),
+                    ("Property Owner", project.clientName.isEmpty ? "Not specified" : project.clientName),
+                    ("Address", project.address.isEmpty ? "Not specified" : project.address),
+                    ("Inspection Date", inspectionDate.formatted(date: .long, time: .omitted))
+                ])
+            }
+            .padding()
+
+            // Roof Details
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Roof Specifications")
+                    .font(.headline)
+
+                DetailGrid(items: [
+                    ("Roof Type", roofType),
+                    ("Estimated Age", roofAge.isEmpty ? "Unknown" : "\(roofAge) years"),
+                    ("Overall Condition", condition),
+                    ("Repair Urgency", urgency)
+                ])
+            }
+            .padding()
+
+            // Photos section
+            if !selectedPhotos.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Inspection Photos (\(selectedPhotos.count))")
+                        .font(.headline)
+
+                    Text("Photos are included in this report. See printed pages for photo documentation.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                .padding()
+            }
+
+            // Damage Assessment
+            if !damageNotes.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Damage Assessment")
+                        .font(.headline)
+
+                    Text(damageNotes)
+                        .font(.body)
+                        .foregroundColor(.secondary)
+                }
+                .padding()
+            }
+
+            // Recommendations
+            if !recommendations.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Recommendations")
+                        .font(.headline)
+
+                    Text(recommendations)
+                        .font(.body)
+                        .foregroundColor(.secondary)
+                }
+                .padding()
+            }
+
+            // Cost estimate
+            if estimatedCost > 0 {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Estimated Repair Cost")
+                                .font(.headline)
+                            Text("$\(Int(estimatedCost))")
+                                .font(.largeTitle)
+                                .fontWeight(.bold)
+                                .foregroundColor(.green)
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 4) {
+                            Text("Includes")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            Text("Labor & Materials")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
+                .padding()
+                .background(Color.green.opacity(0.1))
+                .cornerRadius(12)
+                .padding(.horizontal)
+            }
+
+            // Disclaimer
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: "info.circle")
+                        .foregroundColor(.blue)
+                    Text("Important Notice")
+                        .font(.headline)
+                }
+                Text("This inspection report is based on visual assessment and AI-assisted damage detection. Costs are estimates only. A complete structural inspection may reveal additional issues. Contact a licensed roofing contractor for detailed quotes.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            .padding()
+            .background(Color.blue.opacity(0.1))
+            .cornerRadius(12)
+            .padding()
+        }
+        .frame(maxWidth: 540)
     }
 
     func colorForCondition(_ condition: String) -> Color {
@@ -912,6 +1104,7 @@ struct HVACMaintenanceReportView: View {
                 }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("HVAC Maintenance")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showingPreview) {
@@ -946,6 +1139,7 @@ struct HVACMaintenancePreviewView: View {
     let nextServiceDate: Date
 
     @Environment(\.dismiss) private var dismiss
+    @State private var showingShareSheet = false
 
     var body: some View {
         NavigationStack {
@@ -1148,12 +1342,146 @@ struct HVACMaintenancePreviewView: View {
                         } label: {
                             Label("Schedule Next Service", systemImage: "calendar.badge.plus")
                         }
+
+                        Button {
+                            printReport()
+                        } label: {
+                            Label("Print", systemImage: "printer")
+                        }
                     } label: {
                         Image(systemName: "square.and.arrow.up")
                     }
                 }
             }
         }
+        .shareSheet(isPresented: $showingShareSheet, items: [reportText])
+    }
+
+    private var reportText: String {
+        ReportTextGenerator.generateHVACMaintenanceText(
+            project: project,
+            maintenanceDate: maintenanceDate,
+            systemType: systemType,
+            systemAge: systemAge,
+            maintenanceType: maintenanceType,
+            filterStatus: filterStatus,
+            refrigerantLevel: refrigerantLevel,
+            systemPerformance: systemPerformance,
+            serviceNotes: serviceNotes,
+            nextServiceDate: nextServiceDate
+        )
+    }
+
+    private func printReport() {
+        let reportContent = reportContentView()
+        PrintAction.print(view: reportContent, jobName: "HVAC Maintenance - \(project.name)")
+    }
+
+    @ViewBuilder
+    private func reportContentView() -> some View {
+        VStack(alignment: .leading, spacing: 24) {
+            // Report header
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: "wind")
+                        .foregroundColor(.cyan)
+                    Text("HVAC Maintenance Report")
+                        .font(.title)
+                        .fontWeight(.bold)
+                }
+
+                HStack {
+                    Text("Service Date: \(maintenanceDate, style: .date)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Text(maintenanceType)
+                        .font(.caption)
+                        .fontWeight(.medium)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.cyan.opacity(0.2))
+                        .cornerRadius(12)
+                }
+            }
+            .padding()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.cyan.opacity(0.1))
+
+            // Property information
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Property Details")
+                    .font(.headline)
+
+                DetailGrid(items: [
+                    ("Project Name", project.name),
+                    ("Property Owner", project.clientName.isEmpty ? "Not specified" : project.clientName),
+                    ("Address", project.address.isEmpty ? "Not specified" : project.address),
+                    ("Service Date", maintenanceDate.formatted(date: .long, time: .omitted))
+                ])
+            }
+            .padding()
+
+            // System Details
+            VStack(alignment: .leading, spacing: 12) {
+                Text("System Information")
+                    .font(.headline)
+
+                DetailGrid(items: [
+                    ("System Type", systemType),
+                    ("System Age", systemAge.isEmpty ? "Unknown" : "\(systemAge) years"),
+                    ("Service Type", maintenanceType),
+                    ("Performance Rating", systemPerformance)
+                ])
+            }
+            .padding()
+
+            // Service Notes
+            if !serviceNotes.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Technician Notes")
+                        .font(.headline)
+
+                    Text(serviceNotes)
+                        .font(.body)
+                        .foregroundColor(.secondary)
+                }
+                .padding()
+            }
+
+            // Next Service
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Next Scheduled Service")
+                    .font(.headline)
+
+                Text(nextServiceDate.formatted(date: .long, time: .omitted))
+                    .font(.title3)
+                    .fontWeight(.bold)
+                    .foregroundColor(.cyan)
+            }
+            .padding()
+            .background(Color.cyan.opacity(0.1))
+            .cornerRadius(12)
+            .padding(.horizontal)
+
+            // Disclaimer
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: "info.circle")
+                        .foregroundColor(.blue)
+                    Text("Maintenance Recommendations")
+                        .font(.headline)
+                }
+                Text("Regular maintenance helps ensure optimal system performance and extends equipment life. Schedule seasonal check-ups and replace filters every 3 months for best results.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            .padding()
+            .background(Color.blue.opacity(0.1))
+            .cornerRadius(12)
+            .padding()
+        }
+        .frame(maxWidth: 540)
     }
 }
 
@@ -1490,6 +1818,7 @@ struct SolarInstallationReportView: View {
                 }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("Solar Installation")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showingPreview) {
@@ -1524,6 +1853,7 @@ struct SolarInstallationPreviewView: View {
     let installationNotes: String
 
     @Environment(\.dismiss) private var dismiss
+    @State private var showingShareSheet = false
 
     var body: some View {
         NavigationStack {
@@ -1778,12 +2108,174 @@ struct SolarInstallationPreviewView: View {
                         } label: {
                             Label("Register Warranty", systemImage: "checkmark.seal")
                         }
+
+                        Button {
+                            printReport()
+                        } label: {
+                            Label("Print", systemImage: "printer")
+                        }
                     } label: {
                         Image(systemName: "square.and.arrow.up")
                     }
                 }
             }
         }
+        .shareSheet(isPresented: $showingShareSheet, items: [reportText])
+    }
+
+    private var reportText: String {
+        ReportTextGenerator.generateSolarInstallationText(
+            project: project,
+            installationDate: installationDate,
+            systemCapacity: systemCapacity,
+            numberOfPanels: numberOfPanels,
+            panelManufacturer: panelManufacturer,
+            inverterType: inverterType,
+            roofOrientation: roofOrientation,
+            estimatedAnnualProduction: estimatedAnnualProduction,
+            warrantyYears: warrantyYears,
+            installationNotes: installationNotes
+        )
+    }
+
+    private func printReport() {
+        let reportContent = reportContentView()
+        PrintAction.print(view: reportContent, jobName: "Solar Installation - \(project.name)")
+    }
+
+    @ViewBuilder
+    private func reportContentView() -> some View {
+        VStack(alignment: .leading, spacing: 24) {
+            // Report header
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: "sun.max.fill")
+                        .foregroundColor(.yellow)
+                    Text("Solar Installation Report")
+                        .font(.title)
+                        .fontWeight(.bold)
+                }
+
+                HStack {
+                    Text("Installation Date: \(installationDate, style: .date)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    HStack {
+                        Image(systemName: "bolt.fill")
+                            .foregroundColor(.yellow)
+                        Text("\(systemCapacity) kW System")
+                            .font(.caption)
+                            .fontWeight(.medium)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color.yellow.opacity(0.2))
+                    .cornerRadius(12)
+                }
+            }
+            .padding()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.yellow.opacity(0.1))
+
+            // Property information
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Property Details")
+                    .font(.headline)
+
+                DetailGrid(items: [
+                    ("Project Name", project.name),
+                    ("Property Owner", project.clientName.isEmpty ? "Not specified" : project.clientName),
+                    ("Address", project.address.isEmpty ? "Not specified" : project.address),
+                    ("Installation Date", installationDate.formatted(date: .long, time: .omitted))
+                ])
+            }
+            .padding()
+
+            // System Specifications
+            VStack(alignment: .leading, spacing: 12) {
+                Text("System Specifications")
+                    .font(.headline)
+
+                DetailGrid(items: [
+                    ("System Capacity", "\(systemCapacity) kW"),
+                    ("Number of Panels", numberOfPanels),
+                    ("Panel Manufacturer", panelManufacturer),
+                    ("Inverter Type", inverterType),
+                    ("Roof Orientation", roofOrientation),
+                    ("Est. Annual Production", "\(estimatedAnnualProduction) kWh"),
+                    ("Warranty Period", "\(warrantyYears) years")
+                ])
+            }
+            .padding()
+
+            // Energy Production
+            if let production = Double(estimatedAnnualProduction) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Energy Production Forecast")
+                        .font(.headline)
+
+                    VStack(spacing: 12) {
+                        HStack {
+                            Text("Annual Production")
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                            Spacer()
+                            Text("\(Int(production)) kWh")
+                                .font(.title3)
+                                .fontWeight(.bold)
+                                .foregroundColor(.yellow)
+                        }
+
+                        HStack {
+                            Text("Est. Annual Savings")
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                            Spacer()
+                            Text("$\(Int(production * 0.12))")
+                                .font(.title3)
+                                .fontWeight(.bold)
+                                .foregroundColor(.green)
+                        }
+                    }
+                    .padding()
+                    .background(Color.yellow.opacity(0.1))
+                    .cornerRadius(12)
+                }
+                .padding()
+            }
+
+            // Installation Notes
+            if !installationNotes.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Installation Notes")
+                        .font(.headline)
+
+                    Text(installationNotes)
+                        .font(.body)
+                        .foregroundColor(.secondary)
+                }
+                .padding()
+            }
+
+            // Important Information
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: "info.circle")
+                        .foregroundColor(.blue)
+                    Text("System Monitoring & Maintenance")
+                        .font(.headline)
+                }
+                Text("Monitor your system's performance through the mobile app. Clean panels twice yearly for optimal performance. Contact us immediately if you notice a significant drop in production.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            .padding()
+            .background(Color.blue.opacity(0.1))
+            .cornerRadius(12)
+            .padding()
+        }
+        .frame(maxWidth: 540)
     }
 }
 

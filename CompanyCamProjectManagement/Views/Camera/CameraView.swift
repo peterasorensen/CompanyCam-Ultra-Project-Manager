@@ -12,6 +12,7 @@ import PhotosUI
 struct CameraView: View {
     let projectId: String?
     let checklistId: String?
+    let checklistItemId: String?
 
     @StateObject private var viewModel = CameraViewModel()
     @State private var showingPhotoPreview = false
@@ -20,9 +21,10 @@ struct CameraView: View {
     @State private var detectionMode: DetectionMode = .damage
     @State private var selectedPhotoItem: PhotosPickerItem?
 
-    init(projectId: String? = nil, checklistId: String? = nil) {
+    init(projectId: String? = nil, checklistId: String? = nil, checklistItemId: String? = nil) {
         self.projectId = projectId
         self.checklistId = checklistId
+        self.checklistItemId = checklistItemId
     }
 
     var body: some View {
@@ -105,23 +107,6 @@ struct CameraView: View {
 
                     Spacer()
 
-                    // Detection mode indicator
-                    if showingAIOverlay {
-                        HStack {
-                            Image(systemName: detectionMode.icon)
-                            Text("Detecting: \(detectionMode.rawValue)")
-                                .font(.caption)
-                                .fontWeight(.medium)
-                        }
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .background(.ultraThinMaterial)
-                        .clipShape(Capsule())
-                    }
-
-                    Spacer()
-
                     // Bottom controls
                     HStack(spacing: 40) {
                         // Gallery - PhotosPicker
@@ -196,7 +181,9 @@ struct CameraView: View {
                         image: image,
                         detectionMode: detectionMode,
                         projectId: projectId,
-                        checklistId: checklistId
+                        checklistId: checklistId,
+                        checklistItemId: checklistItemId,
+                        aiEnabled: showingAIOverlay
                     )
                 } else {
                     // Fallback in case image is nil - should never happen

@@ -5,12 +5,12 @@ Full-featured iOS app for contractors with AI-powered photo analysis and voice-c
 ## Features
 
 - **AWS Cognito Authentication**: Secure email-based login with JWT tokens, automatic refresh, and Keychain storage
-- **AI Photo Analysis**: Automatic damage detection (17 types), material counting (24 types), and volume estimation
-- **Voice Commands**: Natural language checklist updates - "Mark roof inspection complete"
-- **Industry Templates**: Pre-built workflows for 19 contractor industries
+- **AI Photo Analysis**: Roboflow-powered damage detection with bounding boxes, real-time camera overlays
+- **Voice Commands**: Multi-action natural language - "Add 'Install windows', mark 'Paint walls' done, delete 'Old task'" with sequential animations
+- **Industry Templates**: Pre-built workflows for 19 contractor industries (Roofing, HVAC, Solar, Restoration, Landscaping, Electrical, Plumbing, and more)
+- **Professional Reports**: Generate and export reports (PDF, Share, Print) for insurance claims, delivery confirmations, project summaries
+- **Swipe-to-Delete**: Manage checklist items with native iOS gestures
 - **Offline-First**: Works without internet, syncs when connected
-- **Professional Reports**: Generate insurance claims, delivery confirmations, project summaries (PDF, DOCX, CSV)
-- **Real-time Sync**: WebSocket updates across devices
 
 ## Tech Stack
 

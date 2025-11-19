@@ -205,28 +205,19 @@ class SyncService {
             throw SyncError.invalidData
         }
 
-        let endpoint = "\(baseURL)/api/checklists/\(checklistData.id)"
-        guard let url = URL(string: endpoint) else {
-            throw SyncError.invalidURL
-        }
+        // Use APIClient for standardized requests
+        let updateDTO = ChecklistUpdateDTO(
+            title: checklistData.title,
+            description: checklistData.description,
+            industry: checklistData.industry,
+            isArchived: nil
+        )
 
-        var request = URLRequest(url: url)
-        request.httpMethod = "PUT"
-
-        // Use Cognito token from AuthenticationService
-        if let token = AuthenticationService.shared.getAccessToken() {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = data
-
-        let (_, response) = try await session.data(for: request)
-
-        guard let httpResponse = response as? HTTPURLResponse,
-              (200...299).contains(httpResponse.statusCode) else {
-            throw SyncError.serverError
-        }
+        let _: ChecklistResponseDTO = try await APIClient.shared.request(
+            .updateChecklist(id: checklistData.id),
+            method: .put,
+            body: updateDTO
+        )
     }
 
     private func deleteChecklistFromBackend(_ operation: SyncOperation) async throws {
@@ -236,25 +227,16 @@ class SyncService {
             throw SyncError.invalidData
         }
 
-        let endpoint = "\(baseURL)/api/checklists/\(checklistId)"
-        guard let url = URL(string: endpoint) else {
-            throw SyncError.invalidURL
+        // Use APIClient for standardized requests
+        struct DeleteResponse: Decodable {
+            let message: String
+            let id: String
         }
 
-        var request = URLRequest(url: url)
-        request.httpMethod = "DELETE"
-
-        // Use Cognito token from AuthenticationService
-        if let token = AuthenticationService.shared.getAccessToken() {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-
-        let (_, response) = try await session.data(for: request)
-
-        guard let httpResponse = response as? HTTPURLResponse,
-              (200...299).contains(httpResponse.statusCode) else {
-            throw SyncError.serverError
-        }
+        let _: DeleteResponse = try await APIClient.shared.request(
+            .deleteChecklist(id: checklistId),
+            method: .delete
+        )
     }
 
     private func syncTemplateToBackend(_ operation: SyncOperation) async throws {

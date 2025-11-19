@@ -25,6 +25,11 @@ final class Checklist {
     var completedItems: Int
     var progressPercentage: Double
 
+    // Sync metadata
+    var lastSyncedAt: Date?
+    var syncStatus: SyncStatus = .pending
+    var needsSync: Bool = true
+
     @Relationship(deleteRule: .cascade, inverse: \ChecklistItem.checklist)
     var items: [ChecklistItem]
 
@@ -72,6 +77,29 @@ final class Checklist {
     func getBlockedItems() -> [ChecklistItem] {
         return items.filter { $0.isBlocked }
     }
+
+    func markNeedsSync() {
+        needsSync = true
+        syncStatus = .pending
+        updatedAt = Date()
+    }
+
+    func markSynced() {
+        needsSync = false
+        syncStatus = .synced
+        lastSyncedAt = Date()
+    }
+
+    func markSyncFailed() {
+        syncStatus = .failed
+    }
+}
+
+enum SyncStatus: String, Codable {
+    case pending = "pending"
+    case syncing = "syncing"
+    case synced = "synced"
+    case failed = "failed"
 }
 
 enum Industry: String, Codable, CaseIterable {

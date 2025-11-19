@@ -17,10 +17,11 @@ const lambdaClient = new LambdaClient({ region: config.aws.region });
 
 const uploadSchema = z.object({
   projectId: z.string().uuid('Invalid project ID'),
+  checklistId: z.string().uuid('Invalid checklist ID').optional().nullable(),
   fileName: z.string().min(1, 'File name is required'),
   fileType: z.string().min(1, 'File type is required'),
-  caption: z.string().optional(),
-  autoAnalyze: z.boolean().optional().default(true), // Auto-trigger AI analysis
+  imageData: z.string().min(1, 'Image data is required'), // base64 encoded image
+  caption: z.string().optional().nullable(),
 });
 
 type UploadInput = z.infer<typeof uploadSchema>;
@@ -50,7 +51,7 @@ export const handler: APIGatewayProxyHandler = async (
       return validationErrorResponse(validation.errors);
     }
 
-    const { projectId, fileName, fileType, caption, autoAnalyze } = validation.data;
+    const { projectId, checklistId, fileName, fileType, imageData, caption } = validation.data;
 
     // Verify project exists and user has access
     const projectResult = await db.query<Project>(
@@ -74,81 +75,79 @@ export const handler: APIGatewayProxyHandler = async (
       }
     }
 
-    // Generate unique file key
-    const photoId = uuidv4();
-    const fileExtension = fileName.split('.').pop();
-    const s3Key = `projects/${projectId}/photos/${photoId}.${fileExtension}`;
+    // Verify checklist if provided
+    if (checklistId) {
+      const checklistResult = await db.query(
+        'SELECT * FROM checklists WHERE id = $1 AND project_id = $2 AND deleted_at IS NULL',
+        [checklistId, projectId]
+      );
 
-    // Generate presigned URL for upload
-    const command = new PutObjectCommand({
-      Bucket: config.aws.s3Bucket,
-      Key: s3Key,
-      ContentType: fileType,
-      Metadata: {
-        projectId,
-        userId: user.userId,
-        caption: caption || '',
-      },
-    });
-
-    const presignedUrl = await getSignedUrl(s3Client, command, {
-      expiresIn: config.aws.s3PresignedUrlExpiry,
-    });
-
-    // Create photo record in database
-    const photoUrl = `https://${config.aws.s3Bucket}.s3.${config.aws.region}.amazonaws.com/${s3Key}`;
-
-    const insertResult = await db.query(
-      `INSERT INTO photos (
-        id, project_id, user_id, url, caption, ai_tags, metadata,
-        captured_at, created_at, updated_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-      RETURNING *`,
-      [
-        photoId,
-        projectId,
-        user.userId,
-        photoUrl,
-        caption || null,
-        JSON.stringify([]),
-        JSON.stringify({ originalFileName: fileName }),
-      ]
-    );
-
-    logger.info('Photo upload URL generated', { photoId, projectId });
-
-    // Optionally trigger AI analysis asynchronously
-    if (autoAnalyze && process.env.ROBOFLOW_API_KEY) {
-      try {
-        const analyzeFunctionName = `${process.env.ENVIRONMENT}-photos-analyze`;
-
-        logger.info('Triggering async AI analysis', { photoId, functionName: analyzeFunctionName });
-
-        // Invoke analyze function asynchronously (fire and forget)
-        const invokeCommand = new InvokeCommand({
-          FunctionName: analyzeFunctionName,
-          InvocationType: 'Event', // Async invocation
-          Payload: JSON.stringify({
-            body: JSON.stringify({ photoId }),
-            requestContext: event.requestContext,
-            headers: event.headers,
-          }),
-        });
-
-        await lambdaClient.send(invokeCommand);
-        logger.info('AI analysis triggered successfully', { photoId });
-      } catch (error) {
-        // Don't fail the upload if AI analysis trigger fails
-        logger.error('Failed to trigger AI analysis', { error, photoId });
+      if (checklistResult.rows.length === 0) {
+        return notFoundResponse('Checklist');
       }
     }
 
+    // Decode base64 image data
+    let imageBuffer: Buffer;
+    try {
+      const base64Data = imageData.replace(/^data:image\/\w+;base64,/, '');
+      imageBuffer = Buffer.from(base64Data, 'base64');
+    } catch (error) {
+      logger.error('Failed to decode base64 image', error);
+      return errorResponse('Invalid image data', 400, 'INVALID_IMAGE_DATA');
+    }
+
+    // Generate unique identifiers and S3 key
+    const photoId = uuidv4();
+    const timestamp = Date.now();
+    const sanitizedFileName = fileName.replace(/[^a-zA-Z0-9.-]/g, '_');
+    const s3Key = `photos/${projectId}/original/${timestamp}-${sanitizedFileName}`;
+
+    // Upload to S3
+    const uploadCommand = new PutObjectCommand({
+      Bucket: config.aws.s3Bucket,
+      Key: s3Key,
+      Body: imageBuffer,
+      ContentType: fileType,
+      Metadata: {
+        projectId,
+        checklistId: checklistId || '',
+        userId: user.userId,
+        caption: caption || '',
+        photoId,
+      },
+    });
+
+    await s3Client.send(uploadCommand);
+
+    const originalUrl = `https://${config.aws.s3Bucket}.s3.${config.aws.region}.amazonaws.com/${s3Key}`;
+    logger.info('Image uploaded to S3', { photoId, url: originalUrl });
+
+    // Create photo record in database
+    await db.query(
+      `INSERT INTO photos (
+        id, project_id, checklist_id, uploaded_by, s3_key, s3_bucket, url,
+        caption, tags, created_at, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+      [
+        photoId,
+        projectId,
+        checklistId || null,
+        user.userId,
+        s3Key,
+        config.aws.s3Bucket,
+        originalUrl,
+        caption || null,
+        [],
+      ]
+    );
+
+    logger.info('Photo record created', { photoId });
+
     return successResponse({
       photoId,
-      uploadUrl: presignedUrl,
-      photoUrl,
-      expiresIn: config.aws.s3PresignedUrlExpiry,
-      aiAnalysisQueued: autoAnalyze && !!process.env.ROBOFLOW_API_KEY,
+      originalUrl,
+      s3Key,
     });
   } catch (error) {
     logger.error('Photo upload error', error);

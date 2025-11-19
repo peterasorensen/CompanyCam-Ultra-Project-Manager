@@ -22,6 +22,19 @@ struct ChecklistDetailView: View {
         checklist.items.filter { $0.isCompleted }
     }
 
+    private func deleteItem(_ item: ChecklistItem) {
+        // Remove from expanded tasks set if it was expanded
+        expandedTasks.remove(item.id)
+
+        // Remove the item from the checklist
+        if let index = checklist.items.firstIndex(where: { $0.id == item.id }) {
+            checklist.items.remove(at: index)
+        }
+
+        // Update progress after deletion
+        checklist.updateProgress()
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // Progress header
@@ -69,18 +82,26 @@ struct ChecklistDetailView: View {
                                         } else {
                                             task.completedAt = nil
                                         }
+                                        checklist.updateProgress()
                                     }
                                 },
                                 onExpand: {
-                                    withAnimation {
-                                        if expandedTasks.contains(task.id) {
-                                            expandedTasks.remove(task.id)
-                                        } else {
-                                            expandedTasks.insert(task.id)
-                                        }
+                                    if expandedTasks.contains(task.id) {
+                                        expandedTasks.remove(task.id)
+                                    } else {
+                                        expandedTasks.insert(task.id)
                                     }
                                 }
                             )
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button(role: .destructive) {
+                                    withAnimation {
+                                        deleteItem(task)
+                                    }
+                                } label: {
+                                    Label("Delete", systemImage: "trash")
+                                }
+                            }
                         }
                     }
                 }
@@ -99,18 +120,26 @@ struct ChecklistDetailView: View {
                                         } else {
                                             task.completedAt = nil
                                         }
+                                        checklist.updateProgress()
                                     }
                                 },
                                 onExpand: {
-                                    withAnimation {
-                                        if expandedTasks.contains(task.id) {
-                                            expandedTasks.remove(task.id)
-                                        } else {
-                                            expandedTasks.insert(task.id)
-                                        }
+                                    if expandedTasks.contains(task.id) {
+                                        expandedTasks.remove(task.id)
+                                    } else {
+                                        expandedTasks.insert(task.id)
                                     }
                                 }
                             )
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button(role: .destructive) {
+                                    withAnimation {
+                                        deleteItem(task)
+                                    }
+                                } label: {
+                                    Label("Delete", systemImage: "trash")
+                                }
+                            }
                         }
                     }
                 }
@@ -169,10 +198,12 @@ struct ChecklistItemRow: View {
     let onExpand: () -> Void
 
     @State private var showingPhotoAttachment = false
+    @State private var showingVideoAttachment = false
+    @State private var showingVoiceAttachment = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // Main row
+        VStack(alignment: .leading, spacing: 0) {
+            // Main row - this stays fixed
             HStack(spacing: 12) {
                 // Checkbox
                 Button(action: onToggle) {
@@ -188,12 +219,6 @@ struct ChecklistItemRow: View {
                         .font(.body)
                         .strikethrough(item.isCompleted)
                         .foregroundColor(item.isCompleted ? .secondary : .primary)
-
-                    if let description = item.itemDescription, !description.isEmpty && isExpanded {
-                        Text(description)
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
 
                     // Badges
                     HStack(spacing: 8) {
@@ -212,18 +237,33 @@ struct ChecklistItemRow: View {
                             .cornerRadius(4)
                         }
 
-                        // Attachments
-                        if !item.attachments.isEmpty {
+                        // Photos
+                        if !item.photoIds.isEmpty {
                             HStack(spacing: 2) {
                                 Image(systemName: "photo")
                                     .font(.caption2)
-                                Text("\(item.attachments.count)")
+                                Text("\(item.photoIds.count)")
                                     .font(.caption2)
                             }
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(Color.blue.opacity(0.2))
                             .foregroundColor(.blue)
+                            .cornerRadius(4)
+                        }
+
+                        // Videos
+                        if !item.videoIds.isEmpty {
+                            HStack(spacing: 2) {
+                                Image(systemName: "video")
+                                    .font(.caption2)
+                                Text("\(item.videoIds.count)")
+                                    .font(.caption2)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.orange.opacity(0.2))
+                            .foregroundColor(.orange)
                             .cornerRadius(4)
                         }
 
@@ -239,6 +279,21 @@ struct ChecklistItemRow: View {
                             .padding(.vertical, 2)
                             .background(Color.purple.opacity(0.2))
                             .foregroundColor(.purple)
+                            .cornerRadius(4)
+                        }
+
+                        // Old attachments (MediaAttachment objects)
+                        if !item.attachments.isEmpty {
+                            HStack(spacing: 2) {
+                                Image(systemName: "paperclip")
+                                    .font(.caption2)
+                                Text("\(item.attachments.count)")
+                                    .font(.caption2)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.gray.opacity(0.2))
+                            .foregroundColor(.gray)
                             .cornerRadius(4)
                         }
                     }
@@ -258,14 +313,24 @@ struct ChecklistItemRow: View {
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: isExpanded)
                 }
                 .buttonStyle(.plain)
             }
+            .padding(.vertical, 4)
 
-            // Expanded content
+            // Expanded content - only this animates
             if isExpanded {
                 VStack(alignment: .leading, spacing: 12) {
                     Divider()
+                        .padding(.top, 8)
+
+                    // Description
+                    if let description = item.itemDescription, !description.isEmpty {
+                        Text(description)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
 
                     // Dependencies
                     if !item.dependencyIds.isEmpty {
@@ -289,23 +354,23 @@ struct ChecklistItemRow: View {
                         Button {
                             showingPhotoAttachment = true
                         } label: {
-                            Label("Photo", systemImage: "camera")
+                            Image(systemName: "camera")
                                 .font(.caption)
                         }
                         .buttonStyle(.bordered)
 
                         Button {
-                            // Add video
+                            showingVideoAttachment = true
                         } label: {
-                            Label("Video", systemImage: "video")
+                            Image(systemName: "video")
                                 .font(.caption)
                         }
                         .buttonStyle(.bordered)
 
                         Button {
-                            // Add voice note
+                            showingVoiceAttachment = true
                         } label: {
-                            Label("Voice", systemImage: "mic")
+                            Image(systemName: "mic")
                                 .font(.caption)
                         }
                         .buttonStyle(.bordered)
@@ -329,16 +394,35 @@ struct ChecklistItemRow: View {
                     }
                 }
                 .padding(.leading, 36)
+                .padding(.bottom, 8)
+                .transition(.asymmetric(
+                    insertion: .opacity.combined(with: .move(edge: .top)),
+                    removal: .opacity.combined(with: .move(edge: .top))
+                ))
             }
         }
-        .padding(.vertical, 4)
+        .animation(.spring(response: 0.35, dampingFraction: 0.75), value: isExpanded)
         .sheet(isPresented: $showingPhotoAttachment) {
-            // Pass the checklist's projectId and checklist ID to the camera
+            // Pass the checklist's projectId, checklist ID, and checklist item ID to the camera
             if let projectId = item.getProjectId() {
-                CameraView(projectId: projectId, checklistId: item.getChecklistId())
+                CameraView(
+                    projectId: projectId,
+                    checklistId: item.getChecklistId(),
+                    checklistItemId: item.getChecklistItemId()
+                )
             } else {
                 CameraView()
             }
+        }
+        .sheet(isPresented: $showingVideoAttachment) {
+            VideoRecorderView(
+                projectId: item.getProjectId(),
+                checklistId: item.getChecklistId(),
+                checklistItemId: item.getChecklistItemId()
+            )
+        }
+        .sheet(isPresented: $showingVoiceAttachment) {
+            VoiceRecorderView(checklistItemId: item.getChecklistItemId())
         }
     }
 }
@@ -443,6 +527,7 @@ struct AddTaskView: View {
                             priority: priority
                         )
                         checklist.items.append(item)
+                        checklist.updateProgress()
                         dismiss()
                     }
                     .disabled(title.isEmpty)

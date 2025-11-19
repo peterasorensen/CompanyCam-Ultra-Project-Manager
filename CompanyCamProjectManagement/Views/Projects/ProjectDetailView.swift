@@ -6,11 +6,16 @@
 //
 
 import SwiftUI
+import SwiftData
 
 struct ProjectDetailView: View {
     @Bindable var project: Project
     @State private var selectedTab = 0
     @State private var showingEditSheet = false
+    @State private var showingDeleteAlert = false
+    @State private var isDeleting = false
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
 
     var body: some View {
         ScrollView {
@@ -52,7 +57,7 @@ struct ProjectDetailView: View {
                             Divider()
 
                             Button(role: .destructive) {
-                                // Delete project
+                                showingDeleteAlert = true
                             } label: {
                                 Label("Delete Project", systemImage: "trash")
                             }
@@ -170,6 +175,52 @@ struct ProjectDetailView: View {
         .sheet(isPresented: $showingEditSheet) {
             EditProjectView(project: project)
         }
+        .alert("Delete Project", isPresented: $showingDeleteAlert) {
+            Button("Cancel", role: .cancel) { }
+            Button("Delete", role: .destructive) {
+                deleteProject()
+            }
+        } message: {
+            Text("Are you sure you want to delete '\(project.name)'? This action cannot be undone and will delete all associated photos and checklists.")
+        }
+        .overlay {
+            if isDeleting {
+                ZStack {
+                    Color.black.opacity(0.3)
+                        .ignoresSafeArea()
+                    ProgressView("Deleting project...")
+                        .padding()
+                        .background(Color(UIColor.systemBackground))
+                        .cornerRadius(10)
+                }
+            }
+        }
+    }
+
+    private func deleteProject() {
+        isDeleting = true
+
+        Task {
+            do {
+                // Call backend API to delete the project
+                try await ProjectService.shared.deleteProject(id: project.id.uuidString)
+
+                // If backend deletion succeeds, delete from local SwiftData and dismiss
+                await MainActor.run {
+                    modelContext.delete(project)
+                    isDeleting = false
+                    dismiss()
+                }
+
+                print("✅ Project deleted successfully from backend and local storage")
+            } catch {
+                print("❌ Failed to delete project from backend: \(error)")
+                await MainActor.run {
+                    isDeleting = false
+                    // Error handling - could show another alert here
+                }
+            }
+        }
     }
 }
 
@@ -239,32 +290,82 @@ struct PhotoGalleryView: View {
 
 struct PhotoThumbnailView: View {
     let photo: Photo
+    @Query private var checklistItems: [ChecklistItem]
+
+    init(photo: Photo) {
+        self.photo = photo
+    }
+
+    private var attachedChecklistItem: ChecklistItem? {
+        guard let checklistItemId = photo.checklistItemId,
+              let itemUUID = UUID(uuidString: checklistItemId) else {
+            return nil
+        }
+        return checklistItems.first { $0.id == itemUUID }
+    }
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            RoundedRectangle(cornerRadius: 8)
-                .fill(Color.gray.opacity(0.2))
-                .aspectRatio(1, contentMode: .fit)
-                .overlay(
-                    Image(systemName: "photo")
-                        .foregroundColor(.gray)
-                )
+            // Display the image from S3
+            S3ImageThumbnail(
+                url: photo.s3Url,
+                size: CGSize(width: 100, height: 100)
+            )
+            .cornerRadius(8)
 
             // Damage indicator
             if photo.damageDetected {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundColor(.red)
-                    .padding(4)
+                VStack(alignment: .trailing, spacing: 4) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundColor(.red)
+                        .padding(4)
+                        .background(Color.white.opacity(0.8))
+                        .clipShape(Circle())
+
+                    Spacer()
+                }
             }
 
-            // AI analysis badge
+            // Checklist item badge (bottom left)
+            if let item = attachedChecklistItem {
+                VStack {
+                    Spacer()
+                    HStack {
+                        HStack(spacing: 2) {
+                            Image(systemName: "checklist")
+                                .font(.system(size: 8))
+                            Text(item.title.prefix(10))
+                                .font(.system(size: 8))
+                                .lineLimit(1)
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
+                        .background(Color.blue)
+                        .cornerRadius(4)
+
+                        Spacer()
+                    }
+                }
+            }
+
+            // AI analysis badge (bottom right)
             if photo.aiAnalysisComplete {
-                Image(systemName: "brain")
-                    .font(.caption2)
-                    .foregroundColor(.blue)
-                    .padding(4)
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        Image(systemName: "brain")
+                            .font(.caption2)
+                            .foregroundColor(.blue)
+                            .padding(4)
+                            .background(Color.white.opacity(0.8))
+                            .clipShape(Circle())
+                    }
+                }
             }
         }
+        .frame(width: 100, height: 100)
     }
 }
 

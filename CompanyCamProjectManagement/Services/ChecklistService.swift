@@ -12,10 +12,114 @@ import SwiftData
 class ChecklistService {
     private let modelContext: ModelContext
     private let syncService: SyncService
+    private let apiClient = APIClient.shared
 
     init(modelContext: ModelContext, syncService: SyncService) {
         self.modelContext = modelContext
         self.syncService = syncService
+    }
+
+    // MARK: - Sync Operations
+
+    /// Fetch checklists from backend and sync to local storage
+    func fetchAndSyncChecklists(forProject projectId: String) async throws -> [Checklist] {
+        // Fetch from backend
+        struct ChecklistsResponse: Decodable {
+            let checklists: [ChecklistDTO]
+        }
+
+        let response: ChecklistsResponse = try await apiClient.request(
+            .checklists(projectId: projectId),
+            method: .get
+        )
+
+        // Update local storage
+        for checklistDTO in response.checklists {
+            try await upsertChecklist(from: checklistDTO)
+        }
+
+        // Return local checklists
+        return try getChecklists(forProject: projectId)
+    }
+
+    /// Upsert a checklist from backend data
+    private func upsertChecklist(from dto: ChecklistDTO) async throws {
+        let descriptor = FetchDescriptor<Checklist>(
+            predicate: #Predicate { $0.id == dto.id }
+        )
+
+        if let existing = try modelContext.fetch(descriptor).first {
+            // Update existing
+            existing.title = dto.title
+            existing.checklistDescription = dto.description
+            existing.industry = Industry(rawValue: dto.industry ?? "") ?? .generalContracting
+            existing.isArchived = dto.isArchived
+            existing.totalItems = dto.totalItems
+            existing.completedItems = dto.completedItems
+            existing.progressPercentage = dto.progressPercentage
+            existing.updatedAt = dto.updatedAt
+            existing.markSynced()
+        } else {
+            // Create new
+            let checklist = Checklist(
+                id: dto.id,
+                projectId: dto.projectId,
+                title: dto.title,
+                description: dto.description,
+                industry: Industry(rawValue: dto.industry ?? "") ?? .generalContracting,
+                templateId: dto.templateId,
+                createdBy: dto.createdBy
+            )
+            checklist.isArchived = dto.isArchived
+            checklist.isDefault = dto.isDefault
+            checklist.createdAt = dto.createdAt
+            checklist.updatedAt = dto.updatedAt
+            checklist.markSynced()
+            modelContext.insert(checklist)
+        }
+
+        try modelContext.save()
+    }
+
+    /// Push local changes to backend
+    func syncPendingChanges() async throws {
+        let descriptor = FetchDescriptor<Checklist>(
+            predicate: #Predicate { $0.needsSync }
+        )
+        let pendingChecklists = try modelContext.fetch(descriptor)
+
+        for checklist in pendingChecklists {
+            do {
+                try await syncChecklistToBackend(checklist)
+            } catch {
+                print("Failed to sync checklist \(checklist.id): \(error)")
+                checklist.markSyncFailed()
+            }
+        }
+
+        try modelContext.save()
+    }
+
+    private func syncChecklistToBackend(_ checklist: Checklist) async throws {
+        checklist.syncStatus = .syncing
+
+        // Prepare request body
+        let body = ChecklistUpdateDTO(
+            title: checklist.title,
+            description: checklist.checklistDescription,
+            industry: checklist.industry.rawValue,
+            isArchived: checklist.isArchived
+        )
+
+        // Send to backend
+        let _: ChecklistResponseDTO = try await apiClient.request(
+            .updateChecklist(id: checklist.id.uuidString),
+            method: .put,
+            body: body
+        )
+
+        checklist.markSynced()
+        try modelContext.save()
     }
 
     // MARK: - Checklist CRUD Operations
@@ -28,28 +132,45 @@ class ChecklistService {
         templateId: UUID? = nil,
         createdBy: String
     ) async throws -> Checklist {
-        let checklist: Checklist
+        // Create checklist in backend first
+        let createDTO = ChecklistCreateDTO(
+            projectId: projectId,
+            title: title,
+            description: description,
+            industry: industry.rawValue,
+            templateId: templateId,
+            isDefault: false,
+            items: []
+        )
 
-        if let templateId = templateId {
-            // Create from template
-            let template = try await getTemplate(id: templateId)
-            checklist = template.createChecklist(projectId: projectId, createdBy: createdBy)
-        } else {
-            // Create blank checklist
-            checklist = Checklist(
-                projectId: projectId,
-                title: title,
-                description: description,
-                industry: industry,
-                createdBy: createdBy
-            )
+        struct CreateResponse: Decodable {
+            let checklist: ChecklistWithItemsDTO
         }
+
+        let response: CreateResponse = try await apiClient.request(
+            .createChecklist(projectId: projectId),
+            method: .post,
+            body: createDTO
+        )
+
+        // Create local copy
+        let checklist = Checklist(
+            id: response.checklist.id,
+            projectId: response.checklist.projectId,
+            title: response.checklist.title,
+            description: response.checklist.description,
+            industry: industry,
+            templateId: templateId,
+            createdBy: createdBy
+        )
+
+        checklist.isDefault = response.checklist.isDefault
+        checklist.createdAt = response.checklist.createdAt
+        checklist.updatedAt = response.checklist.updatedAt
+        checklist.markSynced()
 
         modelContext.insert(checklist)
         try modelContext.save()
-
-        // Sync to backend
-        await syncService.syncChecklist(checklist)
 
         return checklist
     }
@@ -71,8 +192,11 @@ class ChecklistService {
 
     func updateChecklist(_ checklist: Checklist) async throws {
         checklist.updatedAt = Date()
+        checklist.markNeedsSync()
         try modelContext.save()
-        await syncService.syncChecklist(checklist)
+
+        // Sync immediately if online
+        try await syncChecklistToBackend(checklist)
     }
 
     func archiveChecklist(_ checklist: Checklist) async throws {
@@ -88,9 +212,20 @@ class ChecklistService {
             throw ChecklistError.cannotDeleteDefaultChecklist
         }
 
+        // Delete from backend
+        struct DeleteResponse: Decodable {
+            let message: String
+            let id: String
+        }
+
+        let _: DeleteResponse = try await apiClient.request(
+            .deleteChecklist(id: checklist.id.uuidString),
+            method: .delete
+        )
+
+        // Delete from local storage
         modelContext.delete(checklist)
         try modelContext.save()
-        await syncService.deleteChecklist(checklistId: checklist.id)
     }
 
     // MARK: - Checklist Item Operations

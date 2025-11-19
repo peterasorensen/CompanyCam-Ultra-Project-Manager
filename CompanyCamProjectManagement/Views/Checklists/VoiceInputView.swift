@@ -11,10 +11,18 @@ import AVFoundation
 struct VoiceInputView: View {
     @Bindable var checklist: Checklist
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var voiceRecorder = VoiceRecorder()
 
     @State private var recognizedText = ""
-    @State private var processedCommand: VoiceCommand?
+    @State private var processedCommands: [VoiceCommand] = []
+    @State private var isExecutingActions = false
+    @State private var currentActionIndex: Int?
+    @State private var actionFeedback: String?
+    @State private var isRecording = false
+    @State private var isProcessing = false
+    @State private var audioLevel: Float = 0.05
+    @State private var audioLevels: [Float]? = nil
+    @State private var errorMessage: String?
+    @State private var showError = false
 
     var body: some View {
         NavigationStack {
@@ -22,9 +30,9 @@ struct VoiceInputView: View {
                 Spacer()
 
                 // Waveform visualization
-                if voiceRecorder.isRecording {
+                if isRecording {
                     VStack(spacing: 20) {
-                        WaveformView(audioLevel: voiceRecorder.audioLevel)
+                        WaveformView(audioLevel: audioLevel)
                             .frame(height: 200)
                             .padding(.horizontal)
 
@@ -32,7 +40,7 @@ struct VoiceInputView: View {
                         HStack(spacing: 4) {
                             ForEach(0..<40, id: \.self) { index in
                                 Circle()
-                                    .fill(Color.blue.opacity(Double(index) < Double(voiceRecorder.audioLevel * 40) ? 0.8 : 0.2))
+                                    .fill(Color.blue.opacity(Double(index) < Double(audioLevel * 40) ? 0.8 : 0.2))
                                     .frame(width: 4, height: 4)
                             }
                         }
@@ -57,7 +65,7 @@ struct VoiceInputView: View {
                     .foregroundColor(.primary)
                     .padding()
 
-                // Recognized text
+                // Recognized text and commands
                 if !recognizedText.isEmpty {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
@@ -72,8 +80,38 @@ struct VoiceInputView: View {
                                 .background(Color.gray.opacity(0.1))
                                 .cornerRadius(12)
 
-                            if let command = processedCommand {
-                                CommandPreviewView(command: command)
+                            if !processedCommands.isEmpty {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("Actions (\(processedCommands.count)):")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+
+                                    ForEach(Array(processedCommands.enumerated()), id: \.element.id) { index, command in
+                                        CommandPreviewView(
+                                            command: command,
+                                            isExecuting: currentActionIndex == index,
+                                            isCompleted: isExecutingActions && (currentActionIndex ?? 0) > index
+                                        )
+                                    }
+                                }
+                            }
+
+                            if let feedback = actionFeedback {
+                                HStack {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundColor(.green)
+                                    Text(feedback)
+                                        .font(.subheadline)
+                                        .foregroundColor(.green)
+                                }
+                                .padding()
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.green.opacity(0.1))
+                                .cornerRadius(12)
+                                .transition(.asymmetric(
+                                    insertion: .scale.combined(with: .opacity),
+                                    removal: .opacity
+                                ))
                             }
                         }
                         .padding()
@@ -85,7 +123,7 @@ struct VoiceInputView: View {
 
                 // Record button
                 Button {
-                    if voiceRecorder.isRecording {
+                    if isRecording {
                         stopRecording()
                     } else {
                         startRecording()
@@ -93,10 +131,10 @@ struct VoiceInputView: View {
                 } label: {
                     ZStack {
                         Circle()
-                            .fill(voiceRecorder.isRecording ? Color.red : Color.blue)
+                            .fill(isRecording ? Color.red : Color.blue)
                             .frame(width: 80, height: 80)
 
-                        if voiceRecorder.isRecording {
+                        if isRecording {
                             RoundedRectangle(cornerRadius: 8)
                                 .fill(Color.white)
                                 .frame(width: 30, height: 30)
@@ -106,30 +144,33 @@ struct VoiceInputView: View {
                                 .foregroundColor(.white)
                         }
                     }
-                    .scaleEffect(voiceRecorder.isRecording ? 1.1 : 1.0)
-                    .animation(.spring(response: 0.3), value: voiceRecorder.isRecording)
+                    .scaleEffect(isRecording ? 1.1 : 1.0)
+                    .animation(.spring(response: 0.3), value: isRecording)
                 }
                 .padding(.bottom, 40)
+                .disabled(isProcessing)
 
-                Text(voiceRecorder.isRecording ? "Tap to stop" : "Tap to record")
+                Text(isRecording ? "Tap to stop" : "Tap to record")
                     .font(.caption)
                     .foregroundColor(.secondary)
                     .padding(.bottom, 20)
 
                 // Action buttons
-                if processedCommand != nil {
+                if !processedCommands.isEmpty {
                     HStack(spacing: 16) {
                         Button("Cancel") {
                             dismiss()
                         }
                         .buttonStyle(.bordered)
                         .frame(maxWidth: .infinity)
+                        .disabled(isExecutingActions)
 
-                        Button("Apply") {
-                            applyCommand()
+                        Button(isExecutingActions ? "Executing..." : "Apply All") {
+                            executeActionsSequentially()
                         }
                         .buttonStyle(.borderedProminent)
                         .frame(maxWidth: .infinity)
+                        .disabled(isExecutingActions)
                     }
                     .padding()
                 }
@@ -137,7 +178,7 @@ struct VoiceInputView: View {
             .navigationTitle("Voice Input")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if processedCommand == nil {
+                if processedCommands.isEmpty {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Done") {
                             dismiss()
@@ -145,13 +186,20 @@ struct VoiceInputView: View {
                     }
                 }
             }
+            .alert("Error", isPresented: $showError) {
+                Button("OK") {
+                    showError = false
+                }
+            } message: {
+                Text(errorMessage ?? "An unknown error occurred")
+            }
         }
     }
 
     private var statusText: String {
-        if voiceRecorder.isRecording {
+        if isRecording {
             return "Listening..."
-        } else if voiceRecorder.isProcessing {
+        } else if isProcessing {
             return "Processing..."
         } else if !recognizedText.isEmpty {
             return "Ready to apply"
@@ -162,128 +210,434 @@ struct VoiceInputView: View {
 
     private func startRecording() {
         recognizedText = ""
-        processedCommand = nil
-        voiceRecorder.startRecording()
+        processedCommands = []
+        actionFeedback = nil
+        currentActionIndex = nil
+        isExecutingActions = false
+        isRecording = true
+        audioLevels = nil
+
+        // Set up audio levels callback for wave animation
+        VoiceRecordingService.shared.onAudioLevels = { [self] levels in
+            Task { @MainActor in
+                self.audioLevels = levels
+                // Update single audio level for waveform (use center/peak value)
+                if levels.count > 0 {
+                    self.audioLevel = levels[levels.count / 2] // Use center bar
+                }
+            }
+        }
+
+        // Start recording without streaming chunks (only process final audio)
+        VoiceRecordingService.shared.startRecording(mode: .rest)
     }
 
     private func stopRecording() {
-        voiceRecorder.stopRecording { text in
-            recognizedText = text
-            processCommand(text)
+        isRecording = false
+        isProcessing = true
+
+        // Clear audio levels callback
+        VoiceRecordingService.shared.onAudioLevels = nil
+        audioLevels = nil
+
+        Task {
+            do {
+                // Get final complete audio and process it
+                let audioData = try await VoiceRecordingService.shared.stopRecording(streaming: false)
+                print("📊 Final audio size: \(audioData.count) bytes")
+
+                // Transcribe audio using VoiceService
+                let transcribedText = try await VoiceService.shared.transcribeAudio(audioData: audioData)
+                print("✅ Transcription: \(transcribedText)")
+
+                await MainActor.run {
+                    recognizedText = transcribedText
+                    processCommands(transcribedText)
+                    isProcessing = false
+                }
+            } catch {
+                print("❌ Transcription error: \(error)")
+                await MainActor.run {
+                    isProcessing = false
+                    errorMessage = "Failed to transcribe audio: \(error.localizedDescription)"
+                    showError = true
+                }
+            }
         }
     }
 
-    private func processCommand(_ text: String) {
-        // Simple command processing (mock implementation)
+    private func processCommands(_ text: String) {
+        // Parse multiple actions from natural language
+        // Split by common delimiters: "and", "then", commas
+        let segments = text.components(separatedBy: CharacterSet(charactersIn: ","))
+            .flatMap { $0.components(separatedBy: " and ") }
+            .flatMap { $0.components(separatedBy: " then ") }
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+
+        var commands: [VoiceCommand] = []
+
+        for segment in segments {
+            let lowercased = segment.lowercased()
+
+            // Check for complete/mark as done
+            if lowercased.contains("mark") && (lowercased.contains("complete") || lowercased.contains("done")) {
+                if let taskTitle = extractQuotedText(from: segment) ?? extractTaskTitleForMark(from: segment) {
+                    commands.append(.completeTask(taskTitle: taskTitle))
+                }
+            }
+            // Check for uncomplete/mark as incomplete
+            else if lowercased.contains("mark") && (lowercased.contains("incomplete") || lowercased.contains("undone") || lowercased.contains("not done")) {
+                if let taskTitle = extractQuotedText(from: segment) ?? extractTaskTitleForMark(from: segment) {
+                    commands.append(.uncompleteTask(taskTitle: taskTitle))
+                }
+            }
+            // Check for add/create
+            else if lowercased.contains("add") || lowercased.contains("create") || lowercased.contains("new") {
+                if let taskTitle = extractQuotedText(from: segment) ?? extractTaskTitleForAdd(from: segment) {
+                    commands.append(.addTask(taskTitle: taskTitle))
+                }
+            }
+            // Check for delete/remove
+            else if lowercased.contains("delete") || lowercased.contains("remove") {
+                if let taskTitle = extractQuotedText(from: segment) ?? extractTaskTitleForDelete(from: segment) {
+                    commands.append(.deleteTask(taskTitle: taskTitle))
+                }
+            }
+            // Check for complete (simple form)
+            else if lowercased.contains("complete") || lowercased.contains("done") {
+                if let taskTitle = extractQuotedText(from: segment) ?? extractTaskTitleSimple(from: segment, keyword: "complete") {
+                    commands.append(.completeTask(taskTitle: taskTitle))
+                }
+            }
+        }
+
+        processedCommands = commands
+    }
+
+    private func extractQuotedText(from text: String) -> String? {
+        // Extract text within single or double quotes
+        let pattern = "['\"]([^'\"]+)['\"]"
+        if let regex = try? NSRegularExpression(pattern: pattern),
+           let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+           let range = Range(match.range(at: 1), in: text) {
+            return String(text[range])
+        }
+        return nil
+    }
+
+    private func extractTaskTitleForMark(from text: String) -> String? {
         let lowercased = text.lowercased()
+        let keywords = ["mark", "as", "complete", "done", "incomplete", "undone", "not done"]
 
-        if lowercased.contains("complete") || lowercased.contains("done") {
-            // Find task to complete
-            if let taskTitle = extractTaskTitle(from: lowercased) {
-                processedCommand = .completeTask(taskTitle: taskTitle)
-            }
-        } else if lowercased.contains("add") || lowercased.contains("create") {
-            // Extract new task
-            if let taskTitle = extractNewTaskTitle(from: lowercased) {
-                processedCommand = .addTask(taskTitle: taskTitle)
-            }
-        } else if lowercased.contains("what") && (lowercased.contains("next") || lowercased.contains("remaining")) {
-            processedCommand = .queryNext
+        var words = text.components(separatedBy: " ")
+        words = words.filter { word in
+            !keywords.contains(word.lowercased())
         }
+
+        let result = words.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        return result.isEmpty ? nil : result
     }
 
-    private func extractTaskTitle(from text: String) -> String? {
-        // Simple extraction - in production, use more sophisticated NLP
+    private func extractTaskTitleForAdd(from text: String) -> String? {
+        let keywords = ["add", "create", "new", "task"]
+        var words = text.components(separatedBy: " ")
+
+        // Find the first keyword and take everything after it
+        if let keywordIndex = words.firstIndex(where: { keywords.contains($0.lowercased()) }) {
+            let titleWords = Array(words.dropFirst(keywordIndex + 1))
+            let result = titleWords.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            return result.isEmpty ? nil : result
+        }
+
+        return nil
+    }
+
+    private func extractTaskTitleForDelete(from text: String) -> String? {
+        let keywords = ["delete", "remove"]
+        var words = text.components(separatedBy: " ")
+
+        if let keywordIndex = words.firstIndex(where: { keywords.contains($0.lowercased()) }) {
+            let titleWords = Array(words.dropFirst(keywordIndex + 1))
+            let result = titleWords.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            return result.isEmpty ? nil : result
+        }
+
+        return nil
+    }
+
+    private func extractTaskTitleSimple(from text: String, keyword: String) -> String? {
         let words = text.components(separatedBy: " ")
-        if let completeIndex = words.firstIndex(where: { $0.contains("complete") || $0.contains("done") }) {
-            let taskWords = words.dropFirst(completeIndex + 1)
-            return taskWords.joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        if let keywordIndex = words.firstIndex(where: { $0.lowercased().contains(keyword) }) {
+            let titleWords = Array(words.dropFirst(keywordIndex + 1))
+            let result = titleWords.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            return result.isEmpty ? nil : result
         }
         return nil
     }
 
-    private func extractNewTaskTitle(from text: String) -> String? {
-        let words = text.components(separatedBy: " ")
-        if let addIndex = words.firstIndex(where: { $0.contains("add") || $0.contains("create") }) {
-            let taskWords = words.dropFirst(addIndex + 1)
-            return taskWords.joined(separator: " ").trimmingCharacters(in: .whitespaces)
+    private func executeActionsSequentially() {
+        guard !processedCommands.isEmpty else { return }
+
+        isExecutingActions = true
+
+        Task {
+            for (index, command) in processedCommands.enumerated() {
+                // Update current action index for UI
+                await MainActor.run {
+                    currentActionIndex = index
+                }
+
+                // Execute the command with animation
+                let success = await executeCommand(command)
+
+                // Show brief feedback
+                if success {
+                    await showActionFeedback(for: command)
+                }
+
+                // Delay between actions for visual effect
+                try? await Task.sleep(nanoseconds: 800_000_000) // 0.8 seconds
+            }
+
+            // All actions completed
+            await MainActor.run {
+                currentActionIndex = nil
+                actionFeedback = "All actions completed!"
+            }
+
+            // Wait a moment before dismissing
+            try? await Task.sleep(nanoseconds: 1_500_000_000) // 1.5 seconds
+
+            await MainActor.run {
+                dismiss()
+            }
         }
-        return nil
     }
 
-    private func applyCommand() {
-        guard let command = processedCommand else { return }
+    @MainActor
+    private func executeCommand(_ command: VoiceCommand) async -> Bool {
+        var success = false
 
+        withAnimation(.spring(response: 0.5, dampingFraction: 0.7)) {
+            switch command {
+            case .completeTask(let taskTitle):
+                if let task = findTask(withTitle: taskTitle) {
+                    task.isCompleted = true
+                    task.completedAt = Date()
+                    task.completionMethod = .voice
+                    checklist.updateProgress()
+                    success = true
+                }
+
+            case .uncompleteTask(let taskTitle):
+                if let task = findTask(withTitle: taskTitle) {
+                    task.isCompleted = false
+                    task.completedAt = nil
+                    task.completionMethod = nil
+                    checklist.updateProgress()
+                    success = true
+                }
+
+            case .addTask(let taskTitle):
+                let nextOrder = (checklist.items.map { $0.order }.max() ?? 0) + 1
+                let newTask = ChecklistItem(title: taskTitle, order: nextOrder)
+                checklist.items.append(newTask)
+                checklist.updateProgress()
+                success = true
+
+            case .deleteTask(let taskTitle):
+                if let task = findTask(withTitle: taskTitle) {
+                    checklist.items.removeAll { $0.id == task.id }
+                    checklist.updateProgress()
+                    success = true
+                }
+
+            case .queryNext:
+                // This would trigger a voice response in production
+                success = true
+            }
+        }
+
+        return success
+    }
+
+    private func findTask(withTitle title: String) -> ChecklistItem? {
+        // Try exact match first (case-insensitive)
+        if let task = checklist.items.first(where: {
+            $0.title.localizedCaseInsensitiveCompare(title) == .orderedSame
+        }) {
+            return task
+        }
+
+        // Try partial match
+        return checklist.items.first(where: {
+            $0.title.localizedCaseInsensitiveContains(title)
+        })
+    }
+
+    private func showActionFeedback(for command: VoiceCommand) async {
+        let message: String
         switch command {
-        case .completeTask(let taskTitle):
-            if let task = checklist.items.first(where: {
-                $0.title.localizedCaseInsensitiveContains(taskTitle)
-            }) {
-                task.isCompleted = true
-                task.completedAt = Date()
-            }
-
-        case .addTask(let taskTitle):
-            let nextOrder = (checklist.items.map { $0.order }.max() ?? 0) + 1
-            let newTask = ChecklistItem(title: taskTitle, order: nextOrder)
-            checklist.items.append(newTask)
-
+        case .completeTask(let title):
+            message = "Marked '\(title)' as complete"
+        case .uncompleteTask(let title):
+            message = "Marked '\(title)' as incomplete"
+        case .addTask(let title):
+            message = "Added '\(title)'"
+        case .deleteTask(let title):
+            message = "Deleted '\(title)'"
         case .queryNext:
-            // This would trigger a voice response in production
-            break
+            message = "Showing next tasks"
         }
 
-        dismiss()
+        await MainActor.run {
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) {
+                actionFeedback = message
+            }
+        }
+
+        // Clear feedback after a moment
+        try? await Task.sleep(nanoseconds: 600_000_000) // 0.6 seconds
+
+        await MainActor.run {
+            withAnimation(.easeOut(duration: 0.3)) {
+                actionFeedback = nil
+            }
+        }
     }
 }
 
-enum VoiceCommand {
+enum VoiceCommand: Identifiable {
     case completeTask(taskTitle: String)
+    case uncompleteTask(taskTitle: String)
     case addTask(taskTitle: String)
+    case deleteTask(taskTitle: String)
     case queryNext
+
+    var id: String {
+        switch self {
+        case .completeTask(let title):
+            return "complete-\(title)"
+        case .uncompleteTask(let title):
+            return "uncomplete-\(title)"
+        case .addTask(let title):
+            return "add-\(title)"
+        case .deleteTask(let title):
+            return "delete-\(title)"
+        case .queryNext:
+            return "query-next"
+        }
+    }
 }
 
 struct CommandPreviewView: View {
     let command: VoiceCommand
+    var isExecuting: Bool = false
+    var isCompleted: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Action:")
-                .font(.caption)
-                .foregroundColor(.secondary)
-
-            HStack {
-                Image(systemName: commandIcon)
-                    .foregroundColor(.blue)
-
-                Text(commandDescription)
-                    .font(.subheadline)
-                    .fontWeight(.medium)
+        HStack(spacing: 12) {
+            // Status indicator
+            ZStack {
+                if isCompleted {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundColor(.green)
+                        .font(.title3)
+                        .transition(.scale.combined(with: .opacity))
+                } else if isExecuting {
+                    ProgressView()
+                        .scaleEffect(0.8)
+                        .transition(.scale.combined(with: .opacity))
+                } else {
+                    Image(systemName: commandIcon)
+                        .foregroundColor(commandColor)
+                        .font(.title3)
+                }
             }
-            .padding()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.blue.opacity(0.1))
-            .cornerRadius(12)
+            .frame(width: 24, height: 24)
+            .animation(.spring(response: 0.4, dampingFraction: 0.7), value: isExecuting)
+            .animation(.spring(response: 0.4, dampingFraction: 0.7), value: isCompleted)
+
+            // Description
+            Text(commandDescription)
+                .font(.subheadline)
+                .fontWeight(isExecuting ? .semibold : .medium)
+                .foregroundColor(isCompleted ? .secondary : .primary)
+                .strikethrough(isCompleted)
+
+            Spacer()
         }
+        .padding()
+        .background(
+            RoundedRectangle(cornerRadius: 12)
+                .fill(backgroundColor)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(borderColor, lineWidth: isExecuting ? 2 : 0)
+        )
+        .scaleEffect(isExecuting ? 1.02 : 1.0)
+        .animation(.spring(response: 0.4, dampingFraction: 0.7), value: isExecuting)
     }
 
     private var commandIcon: String {
         switch command {
         case .completeTask:
-            return "checkmark.circle.fill"
+            return "checkmark.circle"
+        case .uncompleteTask:
+            return "arrow.uturn.backward.circle"
         case .addTask:
-            return "plus.circle.fill"
+            return "plus.circle"
+        case .deleteTask:
+            return "trash.circle"
         case .queryNext:
-            return "questionmark.circle.fill"
+            return "questionmark.circle"
         }
+    }
+
+    private var commandColor: Color {
+        if isCompleted {
+            return .secondary
+        }
+        switch command {
+        case .completeTask:
+            return .green
+        case .uncompleteTask:
+            return .orange
+        case .addTask:
+            return .blue
+        case .deleteTask:
+            return .red
+        case .queryNext:
+            return .purple
+        }
+    }
+
+    private var backgroundColor: Color {
+        if isCompleted {
+            return Color.gray.opacity(0.05)
+        } else if isExecuting {
+            return commandColor.opacity(0.15)
+        } else {
+            return commandColor.opacity(0.08)
+        }
+    }
+
+    private var borderColor: Color {
+        isExecuting ? commandColor : .clear
     }
 
     private var commandDescription: String {
         switch command {
         case .completeTask(let title):
             return "Mark '\(title)' as complete"
+        case .uncompleteTask(let title):
+            return "Mark '\(title)' as incomplete"
         case .addTask(let title):
-            return "Add new task: '\(title)'"
+            return "Add '\(title)'"
+        case .deleteTask(let title):
+            return "Delete '\(title)'"
         case .queryNext:
             return "Show next tasks"
         }
@@ -364,118 +718,6 @@ struct WaveformView: View {
     }
 }
 
-/// Voice recorder with live audio level monitoring
-///
-/// This class handles audio recording with real-time metering capabilities.
-/// It uses AVAudioRecorder with metering enabled to capture actual microphone
-/// input levels, which are published for UI visualization.
-///
-/// The audio levels are sampled at 20Hz (every 0.05 seconds) and converted from
-/// decibel values to normalized 0.0-1.0 range for smooth visualization.
-class VoiceRecorder: NSObject, ObservableObject {
-    @Published var isRecording = false
-    @Published var isProcessing = false
-    @Published var audioLevel: Float = 0.05
-
-    private var audioRecorder: AVAudioRecorder?
-    private var recordingURL: URL?
-    private var levelTimer: Timer?
-
-    func startRecording() {
-        // Request microphone permission
-        AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
-            guard granted else { return }
-
-            DispatchQueue.main.async {
-                self?.setupRecording()
-            }
-        }
-    }
-
-    private func setupRecording() {
-        let audioSession = AVAudioSession.sharedInstance()
-        do {
-            try audioSession.setCategory(.record, mode: .measurement)
-            try audioSession.setActive(true)
-
-            let documentsPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            recordingURL = documentsPath.appendingPathComponent("voice_\(Date().timeIntervalSince1970).m4a")
-
-            let settings: [String: Any] = [
-                AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
-                AVSampleRateKey: 44100.0,
-                AVNumberOfChannelsKey: 1,
-                AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
-            ]
-
-            if let url = recordingURL {
-                audioRecorder = try AVAudioRecorder(url: url, settings: settings)
-                audioRecorder?.isMeteringEnabled = true
-                audioRecorder?.record()
-
-                isRecording = true
-                startLevelMonitoring()
-            }
-        } catch {
-            print("Failed to start recording: \(error)")
-        }
-    }
-
-    func stopRecording(completion: @escaping (String) -> Void) {
-        audioRecorder?.stop()
-        isRecording = false
-        isProcessing = true
-        stopLevelMonitoring()
-
-        // Simulate transcription with delay
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            self?.isProcessing = false
-            // Mock transcription
-            let mockTranscriptions = [
-                "Mark inspect shingles as complete",
-                "Add new task check gutters",
-                "What tasks are remaining",
-                "Complete check flashing",
-                "Add task document damage with photos"
-            ]
-            completion(mockTranscriptions.randomElement() ?? "")
-        }
-    }
-
-    private func startLevelMonitoring() {
-        levelTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
-            guard let self = self, let recorder = self.audioRecorder else { return }
-
-            // Update meters to get current audio levels
-            recorder.updateMeters()
-
-            // Get average power in decibels (typically ranges from -160 to 0)
-            let averagePower = recorder.averagePower(forChannel: 0)
-
-            // Get peak power for more responsive feedback
-            let peakPower = recorder.peakPower(forChannel: 0)
-
-            // Use peak power for more responsive waveform
-            // Convert from decibels to linear scale
-            // dB range is typically -60 (quiet) to 0 (loud)
-            let minDb: Float = -60.0
-            let normalizedLevel = max(0.0, (peakPower - minDb) / (0.0 - minDb))
-
-            // Apply some smoothing and boost for better visual effect
-            let boostedLevel = pow(normalizedLevel, 0.5) // Square root for better visual response
-
-            DispatchQueue.main.async {
-                // Keep a minimum level for visual feedback
-                self.audioLevel = max(0.05, min(1.0, boostedLevel))
-            }
-        }
-    }
-
-    private func stopLevelMonitoring() {
-        levelTimer?.invalidate()
-        levelTimer = nil
-    }
-}
 
 struct CreateChecklistView: View {
     @Bindable var project: Project

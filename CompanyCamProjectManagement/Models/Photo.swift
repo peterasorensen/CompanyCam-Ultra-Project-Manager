@@ -7,11 +7,13 @@
 
 import Foundation
 import SwiftData
+import UIKit
 
 @Model
 final class Photo {
     var id: UUID
-    var imageName: String
+    var s3Url: String // Primary S3 URL for the original image
+    var s3Key: String // S3 object key
     var captureDate: Date
     var location: String
     var tags: [String]
@@ -24,15 +26,21 @@ final class Photo {
     var notes: String
 
     // Backend photo URLs and inference data
-    var originalImageUrl: String?
-    var inferenceImageUrl: String?
+    var inferenceImageUrl: String? // Optional inference visualization URL
     var inferenceDataJSON: String? // Stores JSON string of predictions
     var modelVersion: String?
     var backendPhotoId: String? // ID from backend database
 
+    // Relationship to parent project
+    var project: Project?
+
+    // Optional relationship to checklist item
+    var checklistItemId: String?
+
     init(
         id: UUID = UUID(),
-        imageName: String,
+        s3Url: String,
+        s3Key: String,
         captureDate: Date = Date(),
         location: String = "",
         tags: [String] = [],
@@ -43,14 +51,16 @@ final class Photo {
         materialType: String? = nil,
         estimatedQuantity: Int? = nil,
         notes: String = "",
-        originalImageUrl: String? = nil,
         inferenceImageUrl: String? = nil,
         inferenceDataJSON: String? = nil,
         modelVersion: String? = nil,
-        backendPhotoId: String? = nil
+        backendPhotoId: String? = nil,
+        project: Project? = nil,
+        checklistItemId: String? = nil
     ) {
         self.id = id
-        self.imageName = imageName
+        self.s3Url = s3Url
+        self.s3Key = s3Key
         self.captureDate = captureDate
         self.location = location
         self.tags = tags
@@ -61,11 +71,12 @@ final class Photo {
         self.materialType = materialType
         self.estimatedQuantity = estimatedQuantity
         self.notes = notes
-        self.originalImageUrl = originalImageUrl
         self.inferenceImageUrl = inferenceImageUrl
         self.inferenceDataJSON = inferenceDataJSON
         self.modelVersion = modelVersion
         self.backendPhotoId = backendPhotoId
+        self.project = project
+        self.checklistItemId = checklistItemId
     }
 
     // Helper computed property to decode inference data

@@ -13,6 +13,7 @@ import SwiftData
 struct UploadAndInferResponse: Codable {
     let photoId: String
     let originalUrl: String
+    let s3Key: String
     let inferenceUrl: String?
     let predictions: [PredictionResponse]
     let tags: [String]
@@ -135,20 +136,96 @@ class PhotoService: ObservableObject {
         }
     }
 
+    /// Save a photo without AI inference (when AI is disabled)
+    /// - Parameters:
+    ///   - image: The UIImage to save
+    ///   - projectId: The project ID to associate with the photo
+    ///   - context: The ModelContext to save to
+    ///   - project: The project to associate the photo with
+    ///   - checklistItemId: Optional checklist item ID to associate with the photo
+    /// - Returns: The created Photo object
+    func savePhotoWithoutInference(
+        image: UIImage,
+        projectId: String,
+        context: ModelContext,
+        project: Project? = nil,
+        checklistItemId: String? = nil
+    ) async throws -> Photo {
+        print("📸 PhotoService: Uploading photo without AI inference")
+
+        // Convert image to JPEG data
+        guard let imageData = image.jpegData(compressionQuality: 0.8) else {
+            throw PhotoServiceError.imageConversionFailed
+        }
+
+        // Convert to base64
+        let base64String = imageData.base64EncodedString()
+
+        // Build request body for basic upload
+        var requestBody: [String: Any] = [
+            "projectId": projectId,
+            "fileName": "photo_\(Date().timeIntervalSince1970).jpg",
+            "fileType": "image/jpeg",
+            "imageData": base64String
+        ]
+
+        if let checklistId = checklistItemId {
+            requestBody["checklistId"] = checklistId
+        }
+
+        // Upload to backend (without inference)
+        struct BasicUploadResponse: Codable {
+            let photoId: String
+            let originalUrl: String
+            let s3Key: String
+        }
+
+        let response: BasicUploadResponse = try await APIClient.shared.request(
+            .uploadPhoto(projectId: projectId),
+            method: .post,
+            body: AnyCodable(requestBody)
+        )
+
+        // Create Photo model without inference data
+        let photo = Photo(
+            s3Url: response.originalUrl,
+            s3Key: response.s3Key,
+            captureDate: Date(),
+            tags: [],
+            aiAnalysisComplete: false,
+            damageDetected: false,
+            backendPhotoId: response.photoId,
+            project: project,
+            checklistItemId: checklistItemId
+        )
+
+        // Add photo to project if provided
+        if let project = project {
+            project.photos.append(photo)
+        }
+
+        context.insert(photo)
+        try context.save()
+
+        print("✅ PhotoService: Photo saved without inference - ID: \(response.photoId)")
+        return photo
+    }
+
     /// Save the upload response to a Photo model
     /// - Parameters:
     ///   - response: The upload response from the backend
-    ///   - image: The original UIImage
     ///   - context: The ModelContext to save to
+    ///   - project: The project to associate the photo with
+    ///   - checklistItemId: Optional checklist item ID to associate with the photo
     /// - Returns: The created Photo object
     func savePhotoToDatabase(
         response: UploadAndInferResponse,
-        image: UIImage,
-        context: ModelContext
+        context: ModelContext,
+        project: Project? = nil,
+        checklistItemId: String? = nil
     ) throws -> Photo {
-        // Save image locally
-        let localImageName = "photo_\(response.photoId).jpg"
-        try saveImageLocally(image, name: localImageName)
+        // Extract S3 key from URL (format: https://bucket.s3.region.amazonaws.com/key)
+        let s3Key = extractS3Key(from: response.originalUrl)
 
         // Convert inference data to JSON string
         let inferenceData = InferenceData(
@@ -175,18 +252,20 @@ class PhotoService: ObservableObject {
         let inferenceJSON = try encoder.encode(inferenceData)
         let inferenceJSONString = String(data: inferenceJSON, encoding: .utf8)
 
-        // Create Photo model
+        // Create Photo model with S3 URL
         let photo = Photo(
-            imageName: localImageName,
+            s3Url: response.originalUrl,
+            s3Key: s3Key,
             captureDate: Date(),
             tags: response.tags,
             aiAnalysisComplete: true,
             damageDetected: !response.predictions.isEmpty,
-            originalImageUrl: response.originalUrl,
             inferenceImageUrl: response.inferenceUrl,
             inferenceDataJSON: inferenceJSONString,
             modelVersion: "ultra-roof-damage-detector-ipf3o/6",
-            backendPhotoId: response.photoId
+            backendPhotoId: response.photoId,
+            project: project,
+            checklistItemId: checklistItemId
         )
 
         // Convert predictions to DetectedObject models
@@ -208,6 +287,11 @@ class PhotoService: ObservableObject {
             photo.detectedObjects.append(detectedObject)
         }
 
+        // Add photo to project if provided
+        if let project = project {
+            project.photos.append(photo)
+        }
+
         context.insert(photo)
         try context.save()
 
@@ -216,16 +300,15 @@ class PhotoService: ObservableObject {
 
     // MARK: - Helper Methods
 
-    /// Save image to local documents directory
-    private func saveImageLocally(_ image: UIImage, name: String) throws {
-        guard let data = image.jpegData(compressionQuality: 0.8) else {
-            throw PhotoServiceError.imageConversionFailed
-        }
+    /// Extract S3 key from full S3 URL
+    private func extractS3Key(from url: String) -> String {
+        // Format: https://bucket.s3.region.amazonaws.com/key
+        // or: https://bucket.s3.amazonaws.com/key
+        guard let urlObj = URL(string: url) else { return "" }
 
-        let documentsPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let filePath = documentsPath.appendingPathComponent(name)
-
-        try data.write(to: filePath)
+        // Remove leading slash and return path
+        let key = urlObj.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return key
     }
 
     /// Map prediction class to DetectedObjectType

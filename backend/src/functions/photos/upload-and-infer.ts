@@ -304,9 +304,11 @@ export const handler: APIGatewayProxyHandler = async (
     // Create photo record in database
     await db.query(
       `INSERT INTO photos (
-        id, project_id, checklist_id, user_id, s3_key, s3_bucket, filename,
-        mime_type, tags, ai_analysis, created_at, updated_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+        id, project_id, checklist_id, uploaded_by, s3_key, s3_bucket, url,
+        tags, caption, ai_analysis, model_version,
+        original_image_url, inference_image_url, inference_data,
+        created_at, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
       [
         photoId,
         projectId,
@@ -314,17 +316,22 @@ export const handler: APIGatewayProxyHandler = async (
         user.userId,
         originalKey,
         config.aws.s3Bucket,
-        fileName,
-        fileType,
+        originalUrl, // Main URL field
         tagLabels,
+        caption || null,
         JSON.stringify({
           predictions: predictionsData,
           analyzed_at: new Date().toISOString(),
           model: roboflowModelId,
           image_dimensions: roboflowResponse.image,
-          originalUrl,
-          inferenceUrl: inferenceUrl || null,
         }),
+        roboflowModelId, // Model version
+        originalUrl, // Original image URL
+        inferenceUrl || null, // Inference image URL (if available)
+        JSON.stringify({
+          predictions: predictionsData,
+          image_dimensions: roboflowResponse.image,
+        }), // Inference data
       ]
     );
 
@@ -334,6 +341,7 @@ export const handler: APIGatewayProxyHandler = async (
     return successResponse({
       photoId,
       originalUrl,
+      s3Key: originalKey,
       inferenceUrl: inferenceUrl || null,
       predictions: predictionsData,
       tags: tagLabels,

@@ -47,15 +47,44 @@ export const handler: APIGatewayProxyHandler = async (
       return forbiddenResponse('You do not have permission to delete this project');
     }
 
-    // Soft delete the project
-    await db.query(
-      `UPDATE projects
-       SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-       WHERE id = $1`,
-      [projectId]
-    );
+    // Soft delete the project and all related data
+    // Start a transaction to ensure all deletions succeed or fail together
+    await db.query('BEGIN');
 
-    logger.info('Project deleted successfully', { projectId });
+    try {
+      // Soft delete all photos associated with the project
+      await db.query(
+        `UPDATE photos
+         SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+         WHERE project_id = $1 AND deleted_at IS NULL`,
+        [projectId]
+      );
+
+      // Soft delete all checklists associated with the project
+      await db.query(
+        `UPDATE checklists
+         SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+         WHERE project_id = $1 AND deleted_at IS NULL`,
+        [projectId]
+      );
+
+      // Soft delete the project itself
+      await db.query(
+        `UPDATE projects
+         SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1`,
+        [projectId]
+      );
+
+      // Commit the transaction
+      await db.query('COMMIT');
+
+      logger.info('Project and related data deleted successfully', { projectId });
+    } catch (deleteError) {
+      // Rollback on error
+      await db.query('ROLLBACK');
+      throw deleteError;
+    }
 
     return successResponse({
       message: 'Project deleted successfully',
