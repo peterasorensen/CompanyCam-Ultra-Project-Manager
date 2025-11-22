@@ -299,8 +299,9 @@ struct CreateProjectView: View {
                     budget: estimatedValue > 0 ? estimatedValue : nil
                 )
 
-                // Also save to local SwiftData for offline access
+                // Save to local SwiftData using the backend ID
                 let project = Project(
+                    id: UUID(uuidString: apiProject.id) ?? UUID(),
                     name: name,
                     descriptionText: description,
                     industry: industry.name,

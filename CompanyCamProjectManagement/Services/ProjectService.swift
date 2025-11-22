@@ -151,8 +151,6 @@ struct PaginationInfo: Codable {
     let totalPages: Int
 }
 
-struct EmptyResponse: Codable {}
-
 // Extend APIProject to match backend response
 extension APIProject {
     init(from project: Project) {

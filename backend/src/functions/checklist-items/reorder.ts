@@ -53,14 +53,14 @@ export const handler: APIGatewayProxyHandler = async (
         await db.query(
           `UPDATE checklist_items
            SET order_index = $1, updated_at = CURRENT_TIMESTAMP
-           WHERE id = $2 AND checklist_id = $3`,
+           WHERE LOWER(id::text) = LOWER($2) AND LOWER(checklist_id::text) = LOWER($3)`,
           [orderIndex, id, checklistId]
         );
       }
 
       // Also update the checklist's updated_at
       await db.query(
-        'UPDATE checklists SET updated_at = CURRENT_TIMESTAMP WHERE id = $1',
+        'UPDATE checklists SET updated_at = CURRENT_TIMESTAMP WHERE LOWER(id::text) = LOWER($1)',
         [checklistId]
       );
 
@@ -69,7 +69,7 @@ export const handler: APIGatewayProxyHandler = async (
       // Fetch updated items
       const result = await db.query<ChecklistItem>(
         `SELECT * FROM checklist_items
-         WHERE checklist_id = $1
+         WHERE LOWER(checklist_id::text) = LOWER($1)
          ORDER BY order_index ASC`,
         [checklistId]
       );

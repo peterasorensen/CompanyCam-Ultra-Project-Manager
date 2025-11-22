@@ -412,7 +412,7 @@ struct VideoMetadata: Codable {
 
 // MARK: - Sync Models
 
-struct SyncStatus: Codable {
+struct APISyncStatus: Codable {
     let lastSyncedAt: Date?
     let pendingUploads: Int
     let pendingUpdates: Int
@@ -425,3 +425,8 @@ struct SyncResponse<T: Codable>: Codable {
     let hasMore: Bool
     let nextCursor: String?
 }
+
+// MARK: - Common Response Types
+
+/// Empty response for delete operations and other endpoints that don't return data
+struct EmptyResponse: Codable {}

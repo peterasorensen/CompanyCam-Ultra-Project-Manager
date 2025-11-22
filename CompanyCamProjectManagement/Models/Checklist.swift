@@ -27,7 +27,7 @@ final class Checklist {
 
     // Sync metadata
     var lastSyncedAt: Date?
-    var syncStatus: SyncStatus = .pending
+    var syncStatus: SyncStatus = SyncStatus.pending
     var needsSync: Bool = true
 
     @Relationship(deleteRule: .cascade, inverse: \ChecklistItem.checklist)
@@ -93,13 +93,6 @@ final class Checklist {
     func markSyncFailed() {
         syncStatus = .failed
     }
-}
-
-enum SyncStatus: String, Codable {
-    case pending = "pending"
-    case syncing = "syncing"
-    case synced = "synced"
-    case failed = "failed"
 }
 
 enum Industry: String, Codable, CaseIterable {

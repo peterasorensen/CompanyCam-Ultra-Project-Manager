@@ -15,15 +15,15 @@ struct AppConfiguration {
     // Backend configuration
     static let backendBaseURL: String = {
         #if DEBUG
-        return "https://p9j1rtwfbe.execute-api.us-east-1.amazonaws.com/prod"
+        return "https://k480ftwid8.execute-api.us-east-1.amazonaws.com/prod"
         #else
         return "https://api.companycam.com"
         #endif
     }()
 
     // AWS Cognito configuration
-    static let cognitoUserPoolId = "us-east-1_VK25joRoN"
-    static let cognitoClientId = "1c0lmmnpfi9igfm818r9jojh0u"
+    static let cognitoUserPoolId = "us-east-1_SggdkSvgA"
+    static let cognitoClientId = "1drb1caka5vugrlt9tav1cf5cj"
     static let cognitoRegion = "us-east-1"
 
     // Feature flags

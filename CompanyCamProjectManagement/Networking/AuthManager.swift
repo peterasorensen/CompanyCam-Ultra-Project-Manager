@@ -122,7 +122,7 @@ actor AuthManager {
         let request = RefreshTokenRequest(refreshToken: refreshToken)
 
         // Make refresh token request (this avoids circular dependency)
-        let url = URL(string: "https://p9j1rtwfbe.execute-api.us-east-1.amazonaws.com/prod/auth/refresh")!
+        let url = URL(string: "https://k480ftwid8.execute-api.us-east-1.amazonaws.com/prod/auth/refresh")!
         var urlRequest = URLRequest(url: url)
         urlRequest.httpMethod = "POST"
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")

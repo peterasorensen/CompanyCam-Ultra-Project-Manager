@@ -243,8 +243,6 @@ struct DamagePhotoCard: View {
                     size: CGSize(width: 150, height: 150)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 12))
-                        )
-                }
 
                 // Selection indicator
                 Button(action: onToggle) {
@@ -560,147 +558,141 @@ struct ReportPreviewView: View {
 
     @ViewBuilder
     private func reportContentView() -> some View {
-        VStack(alignment: .leading, spacing: 24) {
-            pdfReportHeaderSection
-            pdfProjectDetailsSection
-            pdfPhotosSection
-            pdfDescriptionSection
-            pdfCostSection
-            Spacer(minLength: 40)
-        }
-        .frame(maxWidth: 540)
-        .padding(.horizontal, 20)
-        .background(Color.white)
-    }
+        ProfessionalPDFDocument(
+            title: reportType.title,
+            subtitle: "Professional Documentation Report",
+            generatedDate: Date(),
+            reportNumber: String(format: "INS-%05d", Int.random(in: 10000...99999)),
+            primaryColor: .blue,
+            accentIcon: "doc.text.fill"
+        ) {
+            // Executive Summary
+            PDFSectionHeader(title: "Executive Summary", icon: "chart.bar.doc.horizontal", accentColor: .blue)
 
-    @ViewBuilder
-    private var pdfReportHeaderSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(reportType.title)
-                .font(.title)
-                .fontWeight(.bold)
-                .foregroundColor(.black)
-
-            Text("Generated: \(Date(), style: .date)")
-                .font(.caption)
-                .foregroundColor(.secondary)
-        }
-        .padding()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.blue.opacity(0.1))
-    }
-
-    @ViewBuilder
-    private var pdfProjectDetailsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Project Details")
-                .font(.headline)
-                .foregroundColor(.black)
-
-            DetailGrid(items: [
-                ("Project Name", project.name),
-                ("Client", project.clientName),
-                ("Address", project.address),
-                ("Industry", project.industry),
-                ("Date", project.createdDate.formatted(date: .long, time: .omitted))
+            PDFStatsGrid(stats: [
+                (title: "Total Photos", value: "\(selectedPhotos.count)", icon: "photo.stack", color: .blue),
+                (title: "Estimated Cost", value: "$\(Int(estimatedCost))", icon: "dollarsign.circle", color: .green),
+                (title: "Report Date", value: Date().formatted(date: .abbreviated, time: .omitted), icon: "calendar", color: .orange),
+                (title: "Status", value: "Pending Review", icon: "clock.badge.checkmark", color: .purple)
             ])
-        }
-        .padding()
-    }
 
-    @ViewBuilder
-    private var pdfPhotosSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Documentation (\(selectedPhotos.count) photos)")
-                .font(.headline)
-                .foregroundColor(.black)
+            PDFDivider(color: .blue, thickness: 2)
+                .padding(.vertical, 8)
 
+            // Project Information
+            PDFSectionHeader(title: "Property & Project Information", icon: "building.2", accentColor: .blue)
+
+            PDFDetailTable(items: [
+                ("Project Name", project.name),
+                ("Property Owner", project.clientName.isEmpty ? "Not specified" : project.clientName),
+                ("Property Address", project.address.isEmpty ? "Not specified" : project.address),
+                ("Industry Type", project.industry),
+                ("Project Created", project.createdDate.formatted(date: .long, time: .omitted)),
+                ("Report Generated", Date().formatted(date: .long, time: .omitted))
+            ])
+
+            PDFDivider(color: .blue, thickness: 2)
+                .padding(.vertical, 8)
+
+            // Damage Assessment
+            if !description.isEmpty {
+                PDFSectionHeader(title: "Damage Assessment & Analysis", icon: "exclamationmark.triangle", accentColor: .red)
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(description)
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundColor(.black)
+                        .lineSpacing(4)
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10)
+                                .fill(Color.red.opacity(0.05))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .strokeBorder(Color.red.opacity(0.2), lineWidth: 1.5)
+                        )
+                }
+
+                PDFDivider(color: .blue, thickness: 2)
+                    .padding(.vertical, 8)
+            }
+
+            // Photo Documentation
             if !selectedPhotos.isEmpty {
-                pdfPhotoGrid
+                PDFSectionHeader(title: "Photographic Documentation", icon: "photo.on.rectangle", accentColor: .blue)
+
+                PDFInfoBox(
+                    title: "Documentation Overview",
+                    message: "\(selectedPhotos.count) high-resolution photos have been included in this report to support the insurance claim. All photos include metadata such as timestamp, location, and AI-based damage detection analysis.",
+                    icon: "info.circle.fill",
+                    type: .info
+                )
+
+                let photosForGrid = selectedPhotos.prefix(6).compactMap { photoId -> (String?, String, Bool)? in
+                    guard let photo = project.photos.first(where: { $0.id == photoId }) else { return nil }
+                    return (
+                        photo.s3Url,
+                        "Captured: \(photo.captureDate.formatted(date: .abbreviated, time: .omitted))",
+                        photo.damageDetected
+                    )
+                }
+
+                PDFPhotoGrid(photos: photosForGrid, columns: 2)
+
                 if selectedPhotos.count > 6 {
-                    Text("+ \(selectedPhotos.count - 6) more photos")
-                        .font(.caption)
+                    Text("+ \(selectedPhotos.count - 6) additional photos included in full documentation")
+                        .font(.system(size: 10, weight: .medium))
                         .foregroundColor(.secondary)
-                        .padding(.top, 4)
+                        .italic()
+                        .padding(.top, 8)
                 }
-            } else {
-                Text("Photos are included in this report. See printed pages for photo documentation.")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+
+                PDFDivider(color: .blue, thickness: 2)
+                    .padding(.vertical, 8)
             }
-        }
-        .padding()
-    }
 
-    @ViewBuilder
-    private var pdfPhotoGrid: some View {
-        let columns = [
-            GridItem(.flexible()),
-            GridItem(.flexible())
-        ]
+            // Cost Estimate
+            if estimatedCost > 0 {
+                PDFSectionHeader(title: "Financial Summary", icon: "banknote", accentColor: .green)
 
-        LazyVGrid(columns: columns, spacing: 12) {
-            ForEach(Array(selectedPhotos.prefix(6)), id: \.self) { photoId in
-                if let photo = project.photos.first(where: { $0.id == photoId }) {
-                    pdfPhotoCard(for: photo)
-                }
+                PDFSummaryBox(
+                    title: "Estimated Repair Cost",
+                    value: "$\(String(format: "%.2f", estimatedCost))",
+                    icon: "dollarsign.circle.fill",
+                    accentColor: .green
+                )
+
+                PDFInfoBox(
+                    title: "Cost Estimate Disclaimer",
+                    message: "This is a preliminary cost estimate based on visual inspection and AI-assisted damage detection. Final repair costs may vary based on actual conditions discovered during work, material availability, and labor rates. A detailed contractor quote is recommended for accurate pricing.",
+                    icon: "exclamationmark.triangle.fill",
+                    type: .warning
+                )
+
+                PDFDivider(color: .blue, thickness: 2)
+                    .padding(.vertical, 8)
             }
-        }
-    }
 
-    @ViewBuilder
-    private func pdfPhotoCard(for photo: Photo) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            AsyncS3Image(url: photo.s3Url, contentMode: .fill)
-                .frame(width: 240, height: 180)
-                .clipped()
-                .cornerRadius(8)
+            // Legal & Compliance
+            PDFSectionHeader(title: "Important Information", icon: "shield.checkered", accentColor: .blue)
 
-            if photo.damageDetected {
-                HStack(spacing: 4) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.caption2)
-                    Text("Damage")
-                        .font(.caption2)
-                }
-                .foregroundColor(.red)
-                .padding(.leading, 4)
+            VStack(spacing: 12) {
+                PDFInfoBox(
+                    title: "Report Authenticity",
+                    message: "This report has been generated using AI-assisted damage detection technology and professional documentation standards. All photos and assessments are authentic and timestamped for insurance verification purposes.",
+                    icon: "checkmark.seal.fill",
+                    type: .success
+                )
+
+                PDFInfoBox(
+                    title: "Next Steps",
+                    message: "Please submit this report to your insurance adjuster along with any additional documentation they may require. Contact your claims representative with questions or to schedule a property inspection.",
+                    icon: "arrow.right.circle.fill",
+                    type: .info
+                )
             }
-        }
-    }
-
-    @ViewBuilder
-    private var pdfDescriptionSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Description")
-                .font(.headline)
-                .foregroundColor(.black)
-
-            Text(description.isEmpty ? "No description provided" : description)
-                .font(.body)
-                .foregroundColor(.secondary)
-        }
-        .padding()
-    }
-
-    @ViewBuilder
-    private var pdfCostSection: some View {
-        if estimatedCost > 0 {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Estimated Cost")
-                    .font(.headline)
-                    .foregroundColor(.black)
-
-                Text("$\(Int(estimatedCost))")
-                    .font(.largeTitle)
-                    .fontWeight(.bold)
-                    .foregroundColor(.blue)
-            }
-            .padding()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.green.opacity(0.1))
-            .cornerRadius(12)
-            .padding(.horizontal)
         }
     }
 }

@@ -55,7 +55,7 @@ export const handler: APIGatewayProxyHandler = async (
 
     // Verify checklist exists
     const checklistResult = await db.query<Checklist>(
-      'SELECT * FROM checklists WHERE id = $1',
+      'SELECT * FROM checklists WHERE LOWER(id::text) = LOWER($1)',
       [checklistId]
     );
 
@@ -65,7 +65,7 @@ export const handler: APIGatewayProxyHandler = async (
 
     // Get current max order for this checklist
     const orderResult = await db.query(
-      'SELECT COALESCE(MAX(order_index), -1) + 1 as next_order FROM checklist_items WHERE checklist_id = $1',
+      'SELECT COALESCE(MAX(order_index), -1) + 1 as next_order FROM checklist_items WHERE LOWER(checklist_id::text) = LOWER($1)',
       [checklistId]
     );
     const orderIndex = orderResult.rows[0].next_order;

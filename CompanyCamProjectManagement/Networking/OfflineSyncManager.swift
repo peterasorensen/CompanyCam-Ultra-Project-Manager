@@ -149,7 +149,7 @@ actor OfflineSyncManager {
     }
 
     /// Get sync status
-    func getSyncStatus() async throws -> SyncStatus {
+    func getSyncStatus() async throws -> APISyncStatus {
         let context = persistenceController.container.viewContext
 
         let pendingRequest = NSFetchRequest<QueuedOperationEntity>(entityName: "QueuedOperationEntity")
@@ -159,7 +159,7 @@ actor OfflineSyncManager {
         let conflictRequest = NSFetchRequest<ConflictEntity>(entityName: "ConflictEntity")
         let conflictCount = try context.count(for: conflictRequest)
 
-        return SyncStatus(
+        return APISyncStatus(
             lastSyncedAt: lastSyncDate,
             pendingUploads: pendingCount,
             pendingUpdates: pendingCount,

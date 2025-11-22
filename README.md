@@ -38,7 +38,7 @@ AWS Cognito is pre-configured in `Config/AppConfiguration.swift`:
 ```swift
 static let cognitoUserPoolId = "us-east-1_VK25joRoN"
 static let cognitoClientId = "1c0lmmnpfi9igfm818r9jojh0u"
-static let backendBaseURL = "https://p9j1rtwfbe.execute-api.us-east-1.amazonaws.com/prod"
+static let backendBaseURL = "https://k480ftwid8.execute-api.us-east-1.amazonaws.com/prod"
 ```
 
 **First Run**: Tap "Sign Up" to create an account. Check your email for verification link before signing in.

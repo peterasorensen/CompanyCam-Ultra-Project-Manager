@@ -31,6 +31,8 @@ export class SimpleStack extends cdk.Stack {
       versioned: false,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
       autoDeleteObjects: true,
+      publicReadAccess: true,
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ACLS,
       cors: [{
         allowedMethods: [s3.HttpMethods.GET, s3.HttpMethods.PUT, s3.HttpMethods.POST],
         allowedOrigins: ['*'],
@@ -38,17 +40,35 @@ export class SimpleStack extends cdk.Stack {
       }],
     });
 
+    // Grant public read access to all objects
+    photosBucket.addToResourcePolicy(new iam.PolicyStatement({
+      effect: iam.Effect.ALLOW,
+      principals: [new iam.AnyPrincipal()],
+      actions: ['s3:GetObject'],
+      resources: [photosBucket.arnForObjects('*')],
+    }));
+
     const videosBucket = new s3.Bucket(this, 'VideosBucket', {
       bucketName: `${config.environment}-companycam-videos-${this.account}`,
       versioned: false,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
       autoDeleteObjects: true,
+      publicReadAccess: true,
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ACLS,
       cors: [{
         allowedMethods: [s3.HttpMethods.GET, s3.HttpMethods.PUT, s3.HttpMethods.POST],
         allowedOrigins: ['*'],
         allowedHeaders: ['*'],
       }],
     });
+
+    // Grant public read access to all objects
+    videosBucket.addToResourcePolicy(new iam.PolicyStatement({
+      effect: iam.Effect.ALLOW,
+      principals: [new iam.AnyPrincipal()],
+      actions: ['s3:GetObject'],
+      resources: [videosBucket.arnForObjects('*')],
+    }));
 
     const reportsBucket = new s3.Bucket(this, 'ReportsBucket', {
       bucketName: `${config.environment}-companycam-reports-${this.account}`,
@@ -276,6 +296,12 @@ export class SimpleStack extends cdk.Stack {
       entry: path.join(__dirname, '../../src/functions/photos/get.ts'),
     });
 
+    const photosDeleteFunction = new nodejs.NodejsFunction(this, 'PhotosDelete', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-photos-delete`,
+      entry: path.join(__dirname, '../../src/functions/photos/delete.ts'),
+    });
+
     // Checklist Lambda functions
     const checklistsListFunction = new nodejs.NodejsFunction(this, 'ChecklistsList', {
       ...commonLambdaProps,
@@ -385,6 +411,13 @@ export class SimpleStack extends cdk.Stack {
       },
     });
 
+    const adminRunMigrationFunction = new nodejs.NodejsFunction(this, 'AdminRunMigration', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-admin-run-migration`,
+      entry: path.join(__dirname, '../../src/functions/admin/run-migration.ts'),
+      timeout: cdk.Duration.seconds(30),
+    });
+
     const photosUploadAndInferFunction = new nodejs.NodejsFunction(this, 'PhotosUploadAndInfer', {
       ...commonLambdaProps,
       functionName: `${config.environment}-photos-upload-and-infer`,
@@ -397,6 +430,21 @@ export class SimpleStack extends cdk.Stack {
         ROBOFLOW_MODEL_ID: process.env.ROBOFLOW_MODEL_ID || 'ultra-roof-damage-detector-ipf3o/6',
       },
     });
+
+    // Voice command parsing with OpenAI
+    const voiceParseCommandsFunction = new nodejs.NodejsFunction(this, 'VoiceParseCommands', {
+      ...commonLambdaProps,
+      functionName: `${config.environment}-voice-parse-commands`,
+      entry: path.join(__dirname, '../../src/functions/voice/parse-commands.ts'),
+      timeout: cdk.Duration.seconds(30), // OpenAI can take a bit
+      memorySize: 512,
+    });
+
+    // Grant access to OpenAI API key secret (assumes secret already exists in Secrets Manager)
+    voiceParseCommandsFunction.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['secretsmanager:GetSecretValue'],
+      resources: [`arn:aws:secretsmanager:${this.region}:${this.account}:secret:companycam/openai-api-key*`],
+    }));
 
     // ========================================
     // API GATEWAY - Simple REST API
@@ -466,7 +514,12 @@ export class SimpleStack extends cdk.Stack {
       authorizer,
       authorizationType: apigateway.AuthorizationType.COGNITO,
     });
-    photos.addResource('{id}').addMethod('GET', new apigateway.LambdaIntegration(photosGetFunction), {
+    const photoById = photos.addResource('{id}');
+    photoById.addMethod('GET', new apigateway.LambdaIntegration(photosGetFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
+    photoById.addMethod('DELETE', new apigateway.LambdaIntegration(photosDeleteFunction), {
       authorizer,
       authorizationType: apigateway.AuthorizationType.COGNITO,
     });
@@ -529,12 +582,20 @@ export class SimpleStack extends cdk.Stack {
       authorizer,
       authorizationType: apigateway.AuthorizationType.COGNITO,
     });
+    voice.addResource('parse-commands').addMethod('POST', new apigateway.LambdaIntegration(voiceParseCommandsFunction), {
+      authorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    });
 
     const audio = api.root.addResource('audio');
     audio.addResource('transcribe').addMethod('POST', new apigateway.LambdaIntegration(audioTranscribeFunction), {
       authorizer,
       authorizationType: apigateway.AuthorizationType.COGNITO,
     });
+
+    // Admin endpoints (for database migrations, etc.)
+    const admin = api.root.addResource('admin');
+    admin.addResource('run-migration').addMethod('POST', new apigateway.LambdaIntegration(adminRunMigrationFunction));
 
     // ========================================
     // OUTPUTS

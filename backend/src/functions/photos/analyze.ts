@@ -63,7 +63,7 @@ export const handler: APIGatewayProxyHandler = async (
 
     // Get photo from database
     const photoResult = await db.query(
-      'SELECT * FROM photos WHERE id = $1 AND deleted_at IS NULL',
+      'SELECT * FROM photos WHERE LOWER(id::text) = LOWER($1) AND deleted_at IS NULL',
       [photoId]
     );
 
@@ -148,7 +148,7 @@ export const handler: APIGatewayProxyHandler = async (
              $2::jsonb
            ),
            updated_at = CURRENT_TIMESTAMP
-       WHERE id = $3`,
+       WHERE LOWER(id::text) = LOWER($3)`,
       [
         JSON.stringify(tagLabels),
         JSON.stringify({

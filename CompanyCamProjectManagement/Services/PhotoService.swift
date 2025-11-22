@@ -39,6 +39,72 @@ struct UploadAndInferResponse: Codable {
     }
 }
 
+/// Response from the list photos endpoint
+struct PhotoListResponse: Codable {
+    let data: [PhotoResponse]
+    let pagination: PaginationResponse?
+
+    struct PaginationResponse: Codable {
+        let page: Int
+        let limit: Int
+        let total: Int
+        let totalPages: Int
+    }
+}
+
+/// Individual photo response from backend
+struct PhotoResponse: Codable {
+    let id: String
+    let projectId: String
+    let checklistId: String?
+    let uploadedBy: String?
+    let userName: String?
+    let url: String
+    let s3Key: String?
+    let s3Bucket: String?
+    let thumbnailUrl: String?
+    let caption: String?
+    let tags: [String]?
+    let inferenceData: InferenceDataResponse?
+    let inferenceImageUrl: String?
+    let originalImageUrl: String?
+    let modelVersion: String?
+    let createdAt: String?
+    let updatedAt: String?
+
+    struct InferenceDataResponse: Codable {
+        let predictions: [PredictionResponse]?
+        let tags: [String]?
+        let imageSize: ImageSizeResponse?
+        let predictionCount: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case predictions
+            case tags
+            case imageSize = "image_dimensions"  // Backend uses "image_dimensions"
+            case predictionCount = "prediction_count"
+        }
+
+        struct PredictionResponse: Codable {
+            let `class`: String
+            let confidence: Double
+            let bbox: BBoxResponse
+
+            struct BBoxResponse: Codable {
+                let x: Double
+                let y: Double
+                let width: Double
+                let height: Double
+            }
+        }
+
+        struct ImageSizeResponse: Codable {
+            let width: Int
+            let height: Int
+        }
+    }
+}
+
 /// Service for managing photo uploads with AI inference
 @MainActor
 class PhotoService: ObservableObject {
@@ -49,6 +115,70 @@ class PhotoService: ObservableObject {
     @Published var lastError: Error?
 
     private init() {}
+
+    /// Fetch photos from backend for a specific project
+    /// - Parameters:
+    ///   - projectId: The project ID to fetch photos for
+    ///   - context: The ModelContext to save photos to
+    ///   - project: Optional project to associate photos with
+    /// - Returns: Array of fetched Photo models
+    func fetchPhotos(
+        projectId: String,
+        context: ModelContext,
+        project: Project? = nil
+    ) async throws -> [Photo] {
+        print("📥 PhotoService: Fetching photos for project \(projectId)")
+
+        do {
+            // Make API request to list photos
+            let response: PhotoListResponse = try await APIClient.shared.request(
+                .photos(projectId: projectId),
+                method: .get
+            )
+
+            print("✅ PhotoService: Fetched \(response.data.count) photos from backend")
+
+            // Convert backend photos to local Photo models
+            var fetchedPhotos: [Photo] = []
+
+            for photoResponse in response.data {
+                // Check if photo already exists in local database
+                let backendId = photoResponse.id
+                let predicate = #Predicate<Photo> { photo in
+                    photo.backendPhotoId == backendId
+                }
+
+                let descriptor = FetchDescriptor<Photo>(predicate: predicate)
+                let existingPhotos = try context.fetch(descriptor)
+
+                if let existingPhoto = existingPhotos.first {
+                    // Update existing photo
+                    print("🔄 PhotoService: Updating existing photo \(photoResponse.id)")
+                    updatePhotoFromResponse(existingPhoto, response: photoResponse)
+                    fetchedPhotos.append(existingPhoto)
+                } else {
+                    // Create new photo
+                    print("➕ PhotoService: Creating new photo \(photoResponse.id)")
+                    let newPhoto = try createPhotoFromResponse(
+                        photoResponse,
+                        context: context,
+                        project: project
+                    )
+                    fetchedPhotos.append(newPhoto)
+                }
+            }
+
+            // Save context
+            try context.save()
+
+            print("✅ PhotoService: Successfully synced \(fetchedPhotos.count) photos")
+            return fetchedPhotos
+
+        } catch {
+            print("❌ PhotoService: Failed to fetch photos - \(error.localizedDescription)")
+            throw error
+        }
+    }
 
     /// Upload a photo and get AI inference results
     /// - Parameters:
@@ -211,6 +341,42 @@ class PhotoService: ObservableObject {
         return photo
     }
 
+    /// Delete a photo from backend and local storage
+    /// - Parameters:
+    ///   - photo: The Photo object to delete
+    ///   - context: The ModelContext to delete from
+    /// - Returns: Success status
+    func deletePhoto(
+        photo: Photo,
+        context: ModelContext
+    ) async throws {
+        print("🗑️ PhotoService: Starting photo deletion")
+        print("🗑️ Photo ID: \(photo.id)")
+        print("🗑️ Backend Photo ID: \(photo.backendPhotoId ?? "nil")")
+
+        // Delete from backend if we have a backend ID
+        if let backendPhotoId = photo.backendPhotoId {
+            do {
+                // Make API request to delete photo
+                let _: EmptyResponse = try await APIClient.shared.request(
+                    .deletePhoto(id: backendPhotoId),
+                    method: .delete
+                )
+
+                print("✅ PhotoService: Photo deleted from backend - ID: \(backendPhotoId)")
+            } catch {
+                print("❌ PhotoService: Failed to delete photo from backend - \(error.localizedDescription)")
+                throw error
+            }
+        }
+
+        // Delete from local SwiftData
+        context.delete(photo)
+        try context.save()
+
+        print("✅ PhotoService: Photo deleted from local storage")
+    }
+
     /// Save the upload response to a Photo model
     /// - Parameters:
     ///   - response: The upload response from the backend
@@ -300,6 +466,116 @@ class PhotoService: ObservableObject {
 
     // MARK: - Helper Methods
 
+    /// Create a Photo model from PhotoResponse
+    private func createPhotoFromResponse(
+        _ response: PhotoResponse,
+        context: ModelContext,
+        project: Project?
+    ) throws -> Photo {
+        // Parse inference data if available
+        var inferenceJSONString: String?
+        if let inferenceData = response.inferenceData {
+            let encoder = JSONEncoder()
+            if let jsonData = try? encoder.encode(inferenceData),
+               let jsonString = String(data: jsonData, encoding: .utf8) {
+                inferenceJSONString = jsonString
+            }
+        }
+
+        // Create Photo model
+        let photo = Photo(
+            s3Url: response.originalImageUrl ?? response.url,
+            s3Key: response.s3Key ?? "",
+            captureDate: parseDate(response.createdAt) ?? Date(),
+            tags: response.tags ?? [],
+            aiAnalysisComplete: response.inferenceData != nil,
+            damageDetected: !(response.inferenceData?.predictions?.isEmpty ?? true),
+            inferenceImageUrl: response.inferenceImageUrl,
+            inferenceDataJSON: inferenceJSONString,
+            modelVersion: response.modelVersion,
+            backendPhotoId: response.id,
+            project: project,
+            checklistItemId: response.checklistId
+        )
+
+        // Convert predictions to DetectedObject models if available
+        if let predictions = response.inferenceData?.predictions {
+            for prediction in predictions {
+                let boundingBox = BoundingBox(
+                    x: prediction.bbox.x,
+                    y: prediction.bbox.y,
+                    width: prediction.bbox.width,
+                    height: prediction.bbox.height
+                )
+
+                let detectedObject = DetectedObject(
+                    label: prediction.class,
+                    confidence: prediction.confidence,
+                    boundingBox: boundingBox,
+                    objectType: mapClassToObjectType(prediction.class)
+                )
+
+                photo.detectedObjects.append(detectedObject)
+            }
+        }
+
+        // Add photo to project if provided
+        if let project = project {
+            project.photos.append(photo)
+        }
+
+        context.insert(photo)
+        return photo
+    }
+
+    /// Update an existing Photo model from PhotoResponse
+    private func updatePhotoFromResponse(_ photo: Photo, response: PhotoResponse) {
+        // Update URL if changed
+        if let originalUrl = response.originalImageUrl {
+            photo.s3Url = originalUrl
+        } else if !response.url.isEmpty {
+            photo.s3Url = response.url
+        }
+
+        // Update S3 key if available
+        if let s3Key = response.s3Key {
+            photo.s3Key = s3Key
+        }
+
+        // Update tags
+        if let tags = response.tags {
+            photo.tags = tags
+        }
+
+        // Update inference data if available
+        if let inferenceData = response.inferenceData {
+            let encoder = JSONEncoder()
+            if let jsonData = try? encoder.encode(inferenceData),
+               let jsonString = String(data: jsonData, encoding: .utf8) {
+                photo.inferenceDataJSON = jsonString
+                photo.aiAnalysisComplete = true
+                photo.damageDetected = !(inferenceData.predictions?.isEmpty ?? true)
+            }
+        }
+
+        // Update inference image URL
+        if let inferenceImageUrl = response.inferenceImageUrl {
+            photo.inferenceImageUrl = inferenceImageUrl
+        }
+
+        // Update model version
+        if let modelVersion = response.modelVersion {
+            photo.modelVersion = modelVersion
+        }
+    }
+
+    /// Parse ISO8601 date string
+    private func parseDate(_ dateString: String?) -> Date? {
+        guard let dateString = dateString else { return nil }
+        let formatter = ISO8601DateFormatter()
+        return formatter.date(from: dateString)
+    }
+
     /// Extract S3 key from full S3 URL
     private func extractS3Key(from url: String) -> String {
         // Format: https://bucket.s3.region.amazonaws.com/key
@@ -380,6 +656,7 @@ enum PhotoServiceError: LocalizedError {
     case imageConversionFailed
     case uploadFailed
     case saveFailed
+    case deleteFailed
 
     var errorDescription: String? {
         switch self {
@@ -389,6 +666,8 @@ enum PhotoServiceError: LocalizedError {
             return "Failed to upload photo to server"
         case .saveFailed:
             return "Failed to save photo to database"
+        case .deleteFailed:
+            return "Failed to delete photo"
         }
     }
 }

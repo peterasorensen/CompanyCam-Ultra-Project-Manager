@@ -254,6 +254,9 @@ struct StatCard: View {
 struct PhotoGalleryView: View {
     let photos: [Photo]
     @State private var showingCamera = false
+    @State private var photoToDelete: Photo?
+    @State private var isDeleting = false
+    @Environment(\.modelContext) private var modelContext
 
     var body: some View {
         VStack {
@@ -270,20 +273,81 @@ struct PhotoGalleryView: View {
                 }
                 .frame(height: 300)
             } else {
-                LazyVGrid(columns: [
-                    GridItem(.adaptive(minimum: 100, maximum: 150), spacing: 8)
-                ], spacing: 8) {
-                    ForEach(photos) { photo in
-                        NavigationLink(destination: PhotoDetailView(photo: photo)) {
-                            PhotoThumbnailView(photo: photo)
+                ScrollView {
+                    LazyVGrid(columns: [
+                        GridItem(.adaptive(minimum: 100, maximum: 150), spacing: 8)
+                    ], spacing: 8) {
+                        ForEach(photos) { photo in
+                            NavigationLink(destination: PhotoDetailView(photo: photo)) {
+                                PhotoThumbnailView(photo: photo)
+                            }
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    photoToDelete = photo
+                                } label: {
+                                    Label("Delete Photo", systemImage: "trash")
+                                }
+                            }
                         }
                     }
+                    .padding(.horizontal)
                 }
-                .padding(.horizontal)
             }
         }
         .sheet(isPresented: $showingCamera) {
             CameraView()
+        }
+        .alert("Delete Photo", isPresented: .constant(photoToDelete != nil)) {
+            Button("Cancel", role: .cancel) {
+                photoToDelete = nil
+            }
+            Button("Delete", role: .destructive) {
+                if let photo = photoToDelete {
+                    deletePhoto(photo)
+                }
+            }
+        } message: {
+            Text("Are you sure you want to delete this photo? This action cannot be undone.")
+        }
+        .overlay {
+            if isDeleting {
+                ZStack {
+                    Color.black.opacity(0.3)
+                        .ignoresSafeArea()
+                    ProgressView("Deleting photo...")
+                        .padding()
+                        .background(Color(UIColor.systemBackground))
+                        .cornerRadius(10)
+                }
+            }
+        }
+    }
+
+    private func deletePhoto(_ photo: Photo) {
+        isDeleting = true
+
+        Task {
+            do {
+                // Call PhotoService to delete photo from backend and local storage
+                try await PhotoService.shared.deletePhoto(
+                    photo: photo,
+                    context: modelContext
+                )
+
+                await MainActor.run {
+                    isDeleting = false
+                    photoToDelete = nil
+                }
+
+                print("✅ Photo deleted successfully from gallery")
+            } catch {
+                print("❌ Failed to delete photo from gallery: \(error)")
+                await MainActor.run {
+                    isDeleting = false
+                    photoToDelete = nil
+                    // Could show error alert here
+                }
+            }
         }
     }
 }
@@ -291,9 +355,23 @@ struct PhotoGalleryView: View {
 struct PhotoThumbnailView: View {
     let photo: Photo
     @Query private var checklistItems: [ChecklistItem]
+    @State private var showAI = false
 
     init(photo: Photo) {
         self.photo = photo
+        // DEBUG: Print photo URL info
+        print("🖼️ PhotoThumbnailView - Photo ID: \(photo.id)")
+        print("🖼️ PhotoThumbnailView - s3Url: '\(photo.s3Url)'")
+        print("🖼️ PhotoThumbnailView - s3Key: '\(photo.s3Key)'")
+        print("🖼️ PhotoThumbnailView - backendPhotoId: '\(photo.backendPhotoId ?? "nil")'")
+        print("🖼️ PhotoThumbnailView - inferenceImageUrl: '\(photo.inferenceImageUrl ?? "nil")'")
+
+        // Validate URL
+        if photo.s3Url.isEmpty {
+            print("⚠️ PhotoThumbnailView - WARNING: s3Url is EMPTY!")
+        } else if URL(string: photo.s3Url) == nil {
+            print("⚠️ PhotoThumbnailView - WARNING: s3Url is not a valid URL!")
+        }
     }
 
     private var attachedChecklistItem: ChecklistItem? {
@@ -306,24 +384,72 @@ struct PhotoThumbnailView: View {
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            // Display the image from S3
-            S3ImageThumbnail(
-                url: photo.s3Url,
-                size: CGSize(width: 100, height: 100)
-            )
-            .cornerRadius(8)
+            // Display the image from S3 with optional bounding boxes
+            GeometryReader { geometry in
+                ZStack {
+                    // Base image
+                    S3ImageThumbnail(
+                        url: photo.s3Url,
+                        size: CGSize(width: 100, height: 100)
+                    )
 
-            // Damage indicator
-            if photo.damageDetected {
-                VStack(alignment: .trailing, spacing: 4) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundColor(.red)
-                        .padding(4)
-                        .background(Color.white.opacity(0.8))
-                        .clipShape(Circle())
+                    // Bounding boxes overlay when showAI is true
+                    if showAI, let inferenceData = photo.inferenceData, !inferenceData.predictions.isEmpty {
+                        ThumbnailBoundingBoxesView(
+                            predictions: inferenceData.predictions,
+                            imageSize: geometry.size,
+                            originalImageSize: inferenceData.imageSize.map { CGSize(width: CGFloat($0.width), height: CGFloat($0.height)) }
+                        )
+                    }
+                }
+            }
+            .frame(width: 100, height: 100)
+            .cornerRadius(8)
+            .clipped()
+
+            // Toggle AI button (top left)
+            if photo.aiAnalysisComplete && photo.inferenceData?.predictions.isEmpty == false {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Button(action: {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                showAI.toggle()
+                            }
+                        }) {
+                            Text(showAI ? "Hide AI" : "Show AI")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background(showAI ? Color.red.opacity(0.9) : Color.blue.opacity(0.9))
+                                .cornerRadius(4)
+                        }
+                        .buttonStyle(.plain)
+
+                        Spacer()
+                    }
 
                     Spacer()
                 }
+                .padding(4)
+            }
+
+            // Damage indicator (top right)
+            if photo.damageDetected {
+                VStack(alignment: .trailing, spacing: 4) {
+                    HStack {
+                        Spacer()
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundColor(.red)
+                            .font(.system(size: 12))
+                            .padding(4)
+                            .background(Color.white.opacity(0.8))
+                            .clipShape(Circle())
+                    }
+
+                    Spacer()
+                }
+                .padding(4)
             }
 
             // Checklist item badge (bottom left)
@@ -347,6 +473,7 @@ struct PhotoThumbnailView: View {
                         Spacer()
                     }
                 }
+                .padding(4)
             }
 
             // AI analysis badge (bottom right)
@@ -356,16 +483,86 @@ struct PhotoThumbnailView: View {
                     HStack {
                         Spacer()
                         Image(systemName: "brain")
-                            .font(.caption2)
+                            .font(.system(size: 10))
                             .foregroundColor(.blue)
                             .padding(4)
                             .background(Color.white.opacity(0.8))
                             .clipShape(Circle())
                     }
                 }
+                .padding(4)
             }
         }
         .frame(width: 100, height: 100)
+    }
+}
+
+// MARK: - Thumbnail Bounding Boxes View
+
+struct ThumbnailBoundingBoxesView: View {
+    let predictions: [InferenceData.Prediction]
+    let imageSize: CGSize
+    let originalImageSize: CGSize?
+
+    var body: some View {
+        ZStack {
+            ForEach(Array(predictions.enumerated()), id: \.offset) { index, prediction in
+                ThumbnailBoundingBox(
+                    prediction: prediction,
+                    imageSize: imageSize,
+                    originalImageSize: originalImageSize
+                )
+            }
+        }
+    }
+}
+
+struct ThumbnailBoundingBox: View {
+    let prediction: InferenceData.Prediction
+    let imageSize: CGSize
+    let originalImageSize: CGSize?
+
+    private var boxColor: Color {
+        if prediction.confidence >= 0.8 {
+            return .red
+        } else if prediction.confidence >= 0.6 {
+            return .orange
+        } else {
+            return .yellow
+        }
+    }
+
+    private var calculatedRect: CGRect {
+        guard let origSize = originalImageSize else {
+            return CGRect(x: 0, y: 0, width: 20, height: 20)
+        }
+
+        // Normalize from absolute pixels to 0-1 range using original dimensions
+        let normalizedCenterX = prediction.bbox.x / origSize.width
+        let normalizedCenterY = prediction.bbox.y / origSize.height
+        let normalizedWidth = prediction.bbox.width / origSize.width
+        let normalizedHeight = prediction.bbox.height / origSize.height
+
+        // Scale to display size
+        let boxWidth = normalizedWidth * imageSize.width
+        let boxHeight = normalizedHeight * imageSize.height
+        let centerX = normalizedCenterX * imageSize.width
+        let centerY = normalizedCenterY * imageSize.height
+
+        // Convert from center-based to top-left coordinates
+        let x = centerX - (boxWidth / 2)
+        let y = centerY - (boxHeight / 2)
+
+        return CGRect(x: x, y: y, width: boxWidth, height: boxHeight)
+    }
+
+    var body: some View {
+        let rect = calculatedRect
+
+        Rectangle()
+            .strokeBorder(boxColor, lineWidth: 2)
+            .frame(width: rect.width, height: rect.height)
+            .position(x: rect.midX, y: rect.midY)
     }
 }
 

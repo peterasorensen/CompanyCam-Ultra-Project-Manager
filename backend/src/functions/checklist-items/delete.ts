@@ -31,7 +31,7 @@ export const handler: APIGatewayProxyHandler = async (
 
     // Get existing item
     const itemResult = await db.query<ChecklistItem>(
-      'SELECT * FROM checklist_items WHERE id = $1',
+      'SELECT * FROM checklist_items WHERE LOWER(id::text) = LOWER($1)',
       [itemId]
     );
 
@@ -46,7 +46,7 @@ export const handler: APIGatewayProxyHandler = async (
 
     try {
       // Delete the item
-      await db.query('DELETE FROM checklist_items WHERE id = $1', [itemId]);
+      await db.query('DELETE FROM checklist_items WHERE LOWER(id::text) = LOWER($1)', [itemId]);
 
       // Reorder remaining items in the checklist
       await db.query(
@@ -55,7 +55,7 @@ export const handler: APIGatewayProxyHandler = async (
          FROM (
            SELECT id, ROW_NUMBER() OVER (ORDER BY order_index) - 1 as new_order
            FROM checklist_items
-           WHERE checklist_id = $1
+           WHERE LOWER(checklist_id::text) = LOWER($1)
          ) as subquery
          WHERE checklist_items.id = subquery.id`,
         [item.checklist_id]

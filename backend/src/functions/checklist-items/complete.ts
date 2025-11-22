@@ -53,7 +53,7 @@ export const handler: APIGatewayProxyHandler = async (
 
     // Get existing item
     const itemResult = await db.query<ChecklistItem>(
-      'SELECT * FROM checklist_items WHERE id = $1',
+      'SELECT * FROM checklist_items WHERE LOWER(id::text) = LOWER($1)',
       [itemId]
     );
 
@@ -80,7 +80,7 @@ export const handler: APIGatewayProxyHandler = async (
          ai_detection_method = CASE WHEN $1 THEN $5 ELSE NULL END,
          actual_duration = CASE WHEN $6 IS NOT NULL THEN $6 ELSE actual_duration END,
          updated_at = CURRENT_TIMESTAMP
-       WHERE id = $7
+       WHERE LOWER(id::text) = LOWER($7)
        RETURNING *`,
       [completed, user.userId, completionMethod, aiConfidence, aiMethod, actualDuration, itemId]
     );
@@ -92,7 +92,7 @@ export const handler: APIGatewayProxyHandler = async (
       await db.query(
         `UPDATE checklist_items
          SET is_blocked = FALSE, block_reason = NULL, updated_at = CURRENT_TIMESTAMP
-         WHERE checklist_id = $1
+         WHERE LOWER(checklist_id::text) = LOWER($1)
            AND is_blocked = TRUE
            AND $2 = ANY(dependency_ids)
            AND NOT EXISTS (
@@ -115,7 +115,7 @@ export const handler: APIGatewayProxyHandler = async (
            is_blocked = TRUE,
            block_reason = 'Depends on uncompleted item: ' || $2,
            updated_at = CURRENT_TIMESTAMP
-         WHERE checklist_id = $1
+         WHERE LOWER(checklist_id::text) = LOWER($1)
            AND $3 = ANY(dependency_ids)`,
         [item.checklist_id, item.title, itemId]
       );

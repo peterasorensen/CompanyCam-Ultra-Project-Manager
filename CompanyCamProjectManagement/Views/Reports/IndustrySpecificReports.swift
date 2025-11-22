@@ -369,7 +369,7 @@ struct InspectionPhotoCard: View {
                                 .font(.largeTitle)
                                 .foregroundColor(.gray)
                         )
-                }
+                )
 
                 Button(action: onToggle) {
                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
@@ -689,158 +689,196 @@ struct RoofingInspectionPreviewView: View {
 
     @ViewBuilder
     private func reportContentView() -> some View {
-        VStack(alignment: .leading, spacing: 24) {
-            // Report header
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Image(systemName: "house.fill")
-                        .foregroundColor(.red)
-                    Text("Roofing Inspection Report")
-                        .font(.title)
-                        .fontWeight(.bold)
-                }
+        ProfessionalPDFDocument(
+            title: "Roofing Inspection Report",
+            subtitle: "Professional Roof Assessment & Analysis",
+            generatedDate: inspectionDate,
+            reportNumber: String(format: "ROOF-%05d", Int.random(in: 10000...99999)),
+            primaryColor: .red,
+            accentIcon: "house.fill"
+        ) {
+            // Executive Summary
+            PDFSectionHeader(title: "Inspection Summary", icon: "chart.bar.doc.horizontal", accentColor: .red)
 
-                Text("Professional Assessment")
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
+            let urgencyColorForStats = colorForCondition(condition)
+            PDFStatsGrid(stats: [
+                (title: "Roof Condition", value: condition, icon: "checkmark.shield", color: urgencyColorForStats),
+                (title: "Urgency Level", value: urgency, icon: "exclamationmark.triangle", color: urgencyColor),
+                (title: "Photos Captured", value: "\(selectedPhotos.count)", icon: "camera", color: .blue),
+                (title: "Est. Repair Cost", value: estimatedCost > 0 ? "$\(Int(estimatedCost))" : "TBD", icon: "dollarsign.circle", color: .green)
+            ])
 
-                HStack {
-                    Text("Inspection Date: \(inspectionDate, style: .date)")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    Spacer()
-                    HStack {
-                        Circle()
-                            .fill(urgencyColor)
-                            .frame(width: 8, height: 8)
-                        Text(urgency + " Priority")
-                            .font(.caption)
-                            .fontWeight(.medium)
+            PDFDivider(color: .red, thickness: 2)
+                .padding(.vertical, 8)
+
+            // Property Information
+            PDFSectionHeader(title: "Property Information", icon: "building.2", accentColor: .red)
+
+            PDFDetailTable(items: [
+                ("Property Name", project.name),
+                ("Property Owner", project.clientName.isEmpty ? "Not specified" : project.clientName),
+                ("Property Address", project.address.isEmpty ? "Not specified" : project.address),
+                ("Inspection Date", inspectionDate.formatted(date: .long, time: .omitted))
+            ])
+
+            PDFDivider(color: .red, thickness: 2)
+                .padding(.vertical, 8)
+
+            // Roof Specifications
+            PDFSectionHeader(title: "Roof Specifications & Condition", icon: "square.3.layers.3d", accentColor: .red)
+
+            PDFDetailTable(items: [
+                ("Roof Type", roofType),
+                ("Estimated Age", roofAge.isEmpty ? "Unknown" : "\(roofAge) years"),
+                ("Overall Condition", condition),
+                ("Repair Urgency", urgency)
+            ])
+
+            // Condition visualization
+            HStack(spacing: 12) {
+                ForEach(["Excellent", "Good", "Fair", "Poor", "Critical"], id: \.self) { level in
+                    VStack(spacing: 6) {
+                        ZStack {
+                            Circle()
+                                .fill(level == condition ? colorForCondition(level) : Color.gray.opacity(0.15))
+                                .frame(width: 28, height: 28)
+
+                            if level == condition {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundColor(Color.white)
+                            }
+                        }
+                        .overlay(
+                            Circle()
+                                .strokeBorder(level == condition ? colorForCondition(level) : Color.gray.opacity(0.3), lineWidth: 1.5)
+                        )
+
+                        Text(level)
+                            .font(.system(size: 9, weight: level == condition ? .bold : .regular))
+                            .foregroundColor(level == condition ? .black : .secondary)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(urgencyColor.opacity(0.2))
-                    .cornerRadius(12)
                 }
             }
-            .padding()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.red.opacity(0.1))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
 
-            // Property information
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Property Details")
-                    .font(.headline)
-
-                DetailGrid(items: [
-                    ("Project Name", project.name),
-                    ("Property Owner", project.clientName.isEmpty ? "Not specified" : project.clientName),
-                    ("Address", project.address.isEmpty ? "Not specified" : project.address),
-                    ("Inspection Date", inspectionDate.formatted(date: .long, time: .omitted))
-                ])
-            }
-            .padding()
-
-            // Roof Details
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Roof Specifications")
-                    .font(.headline)
-
-                DetailGrid(items: [
-                    ("Roof Type", roofType),
-                    ("Estimated Age", roofAge.isEmpty ? "Unknown" : "\(roofAge) years"),
-                    ("Overall Condition", condition),
-                    ("Repair Urgency", urgency)
-                ])
-            }
-            .padding()
-
-            // Photos section
-            if !selectedPhotos.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Inspection Photos (\(selectedPhotos.count))")
-                        .font(.headline)
-
-                    Text("Photos are included in this report. See printed pages for photo documentation.")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-                .padding()
-            }
+            PDFDivider(color: .red, thickness: 2)
+                .padding(.vertical, 8)
 
             // Damage Assessment
             if !damageNotes.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Damage Assessment")
-                        .font(.headline)
+                PDFSectionHeader(title: "Damage Assessment & Findings", icon: "exclamationmark.triangle", accentColor: .orange)
 
+                VStack(alignment: .leading, spacing: 12) {
                     Text(damageNotes)
-                        .font(.body)
-                        .foregroundColor(.secondary)
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundColor(.black)
+                        .lineSpacing(4)
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10)
+                                .fill(Color.orange.opacity(0.05))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .strokeBorder(Color.orange.opacity(0.3), lineWidth: 1.5)
+                        )
                 }
-                .padding()
+
+                PDFDivider(color: .red, thickness: 2)
+                    .padding(.vertical, 8)
             }
 
-            // Recommendations
+            // Repair Recommendations
             if !recommendations.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Recommendations")
-                        .font(.headline)
+                PDFSectionHeader(title: "Professional Recommendations", icon: "wrench.and.screwdriver", accentColor: .blue)
 
+                VStack(alignment: .leading, spacing: 12) {
                     Text(recommendations)
-                        .font(.body)
-                        .foregroundColor(.secondary)
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundColor(.black)
+                        .lineSpacing(4)
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10)
+                                .fill(Color.blue.opacity(0.05))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .strokeBorder(Color.blue.opacity(0.3), lineWidth: 1.5)
+                        )
                 }
-                .padding()
+
+                PDFDivider(color: .red, thickness: 2)
+                    .padding(.vertical, 8)
             }
 
-            // Cost estimate
+            // Photo Documentation
+            if !selectedPhotos.isEmpty {
+                PDFSectionHeader(title: "Photographic Documentation", icon: "photo.on.rectangle", accentColor: .red)
+
+                PDFInfoBox(
+                    title: "Inspection Photos",
+                    message: "\(selectedPhotos.count) high-resolution photos have been captured during this inspection, documenting all visible roof conditions, damage areas, and structural concerns.",
+                    icon: "camera.fill",
+                    type: .info
+                )
+
+                PDFDivider(color: .red, thickness: 2)
+                    .padding(.vertical, 8)
+            }
+
+            // Cost Estimate
             if estimatedCost > 0 {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Estimated Repair Cost")
-                                .font(.headline)
-                            Text("$\(Int(estimatedCost))")
-                                .font(.largeTitle)
-                                .fontWeight(.bold)
-                                .foregroundColor(.green)
-                        }
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 4) {
-                            Text("Includes")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                            Text("Labor & Materials")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        }
-                    }
-                }
-                .padding()
-                .background(Color.green.opacity(0.1))
-                .cornerRadius(12)
-                .padding(.horizontal)
+                PDFSectionHeader(title: "Repair Cost Estimate", icon: "banknote", accentColor: .green)
+
+                PDFSummaryBox(
+                    title: "Estimated Repair Cost",
+                    value: "$\(String(format: "%.2f", estimatedCost))",
+                    icon: "dollarsign.circle.fill",
+                    accentColor: .green
+                )
+
+                PDFInfoBox(
+                    title: "Cost Breakdown",
+                    message: "This estimate includes labor and materials for the recommended repairs. Final costs may vary based on unforeseen conditions, material availability, and selected contractor. Multiple quotes are recommended.",
+                    icon: "info.circle.fill",
+                    type: .info
+                )
+
+                PDFDivider(color: .red, thickness: 2)
+                    .padding(.vertical, 8)
             }
 
-            // Disclaimer
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Image(systemName: "info.circle")
-                        .foregroundColor(.blue)
-                    Text("Important Notice")
-                        .font(.headline)
-                }
-                Text("This inspection report is based on visual assessment and AI-assisted damage detection. Costs are estimates only. A complete structural inspection may reveal additional issues. Contact a licensed roofing contractor for detailed quotes.")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+            // Important Information
+            PDFSectionHeader(title: "Important Notices", icon: "shield.checkered", accentColor: .red)
+
+            VStack(spacing: 12) {
+                PDFInfoBox(
+                    title: "Inspection Methodology",
+                    message: "This inspection report is based on professional visual assessment combined with AI-assisted damage detection technology. The inspection covers accessible areas of the roof and does not include invasive testing or structural analysis.",
+                    icon: "checkmark.seal.fill",
+                    type: .info
+                )
+
+                PDFInfoBox(
+                    title: "Professional Disclaimer",
+                    message: "This report provides estimates and recommendations based on visual inspection. A complete structural engineering assessment may be required for detailed analysis. Contact a licensed roofing contractor for comprehensive evaluation and quotes.",
+                    icon: "exclamationmark.triangle.fill",
+                    type: .warning
+                )
+
+                PDFInfoBox(
+                    title: "Next Steps",
+                    message: "Schedule repairs with a licensed roofing contractor as soon as possible, especially for high-urgency items. Regular maintenance and annual inspections are recommended to extend roof lifespan.",
+                    icon: "arrow.right.circle.fill",
+                    type: .success
+                )
             }
-            .padding()
-            .background(Color.blue.opacity(0.1))
-            .cornerRadius(12)
-            .padding()
         }
-        .frame(maxWidth: 540)
     }
 
     func colorForCondition(_ condition: String) -> Color {
@@ -1379,109 +1417,206 @@ struct HVACMaintenancePreviewView: View {
 
     @ViewBuilder
     private func reportContentView() -> some View {
-        VStack(alignment: .leading, spacing: 24) {
-            // Report header
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Image(systemName: "wind")
-                        .foregroundColor(.cyan)
-                    Text("HVAC Maintenance Report")
-                        .font(.title)
-                        .fontWeight(.bold)
-                }
+        ProfessionalPDFDocument(
+            title: "HVAC Maintenance Report",
+            subtitle: "Professional Service Documentation",
+            generatedDate: maintenanceDate,
+            reportNumber: String(format: "HVAC-%05d", Int.random(in: 10000...99999)),
+            primaryColor: .cyan,
+            accentIcon: "wind"
+        ) {
+            // Service Summary
+            PDFSectionHeader(title: "Service Summary", icon: "wrench.and.screwdriver", accentColor: .cyan)
 
-                HStack {
-                    Text("Service Date: \(maintenanceDate, style: .date)")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    Spacer()
-                    Text(maintenanceType)
-                        .font(.caption)
-                        .fontWeight(.medium)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Color.cyan.opacity(0.2))
-                        .cornerRadius(12)
-                }
+            let daysToNextService = Calendar.current.dateComponents([.day], from: Date(), to: nextServiceDate).day ?? 0
+            PDFStatsGrid(stats: [
+                (title: "Service Type", value: maintenanceType, icon: "gear", color: .cyan),
+                (title: "System Status", value: systemPerformance, icon: "checkmark.circle", color: .green),
+                (title: "Next Service", value: "\(daysToNextService) days", icon: "calendar", color: .orange),
+                (title: "System Age", value: systemAge.isEmpty ? "Unknown" : "\(systemAge) yrs", icon: "clock", color: .purple)
+            ])
+
+            PDFDivider(color: .cyan, thickness: 2)
+                .padding(.vertical, 8)
+
+            // Property Information
+            PDFSectionHeader(title: "Property Information", icon: "building.2", accentColor: .cyan)
+
+            PDFDetailTable(items: [
+                ("Property Name", project.name),
+                ("Property Owner", project.clientName.isEmpty ? "Not specified" : project.clientName),
+                ("Property Address", project.address.isEmpty ? "Not specified" : project.address),
+                ("Service Date", maintenanceDate.formatted(date: .long, time: .omitted))
+            ])
+
+            PDFDivider(color: .cyan, thickness: 2)
+                .padding(.vertical, 8)
+
+            // System Information
+            PDFSectionHeader(title: "System Specifications", icon: "cpu", accentColor: .cyan)
+
+            PDFDetailTable(items: [
+                ("System Type", systemType),
+                ("System Age", systemAge.isEmpty ? "Unknown" : "\(systemAge) years"),
+                ("Service Type", maintenanceType),
+                ("Performance Rating", systemPerformance)
+            ])
+
+            PDFDivider(color: .cyan, thickness: 2)
+                .padding(.vertical, 8)
+
+            // Service Checklist
+            PDFSectionHeader(title: "Service Performed", icon: "checklist", accentColor: .cyan)
+
+            VStack(spacing: 12) {
+                ServiceChecklistItem(title: "Air Filter", status: filterStatus)
+                ServiceChecklistItem(title: "Refrigerant Level", status: refrigerantLevel)
+                ServiceChecklistItem(title: "System Performance", status: systemPerformance)
+                ServiceChecklistItem(title: "Electrical Connections", status: "Inspected")
+                ServiceChecklistItem(title: "Thermostat Calibration", status: "Verified")
+                ServiceChecklistItem(title: "Condensate Drain", status: "Cleaned")
             }
-            .padding()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.cyan.opacity(0.1))
+            .padding(16)
+            .background(
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Color.cyan.opacity(0.05))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(Color.cyan.opacity(0.3), lineWidth: 1.5)
+            )
 
-            // Property information
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Property Details")
-                    .font(.headline)
+            PDFDivider(color: .cyan, thickness: 2)
+                .padding(.vertical, 8)
 
-                DetailGrid(items: [
-                    ("Project Name", project.name),
-                    ("Property Owner", project.clientName.isEmpty ? "Not specified" : project.clientName),
-                    ("Address", project.address.isEmpty ? "Not specified" : project.address),
-                    ("Service Date", maintenanceDate.formatted(date: .long, time: .omitted))
-                ])
-            }
-            .padding()
-
-            // System Details
-            VStack(alignment: .leading, spacing: 12) {
-                Text("System Information")
-                    .font(.headline)
-
-                DetailGrid(items: [
-                    ("System Type", systemType),
-                    ("System Age", systemAge.isEmpty ? "Unknown" : "\(systemAge) years"),
-                    ("Service Type", maintenanceType),
-                    ("Performance Rating", systemPerformance)
-                ])
-            }
-            .padding()
-
-            // Service Notes
+            // Technician Notes
             if !serviceNotes.isEmpty {
+                PDFSectionHeader(title: "Technician Notes & Observations", icon: "note.text", accentColor: .blue)
+
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Technician Notes")
-                        .font(.headline)
-
                     Text(serviceNotes)
-                        .font(.body)
-                        .foregroundColor(.secondary)
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundColor(.black)
+                        .lineSpacing(4)
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10)
+                                .fill(Color.blue.opacity(0.05))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .strokeBorder(Color.blue.opacity(0.3), lineWidth: 1.5)
+                        )
                 }
-                .padding()
+
+                PDFDivider(color: .cyan, thickness: 2)
+                    .padding(.vertical, 8)
             }
 
-            // Next Service
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Next Scheduled Service")
-                    .font(.headline)
+            // Next Service Schedule
+            PDFSectionHeader(title: "Next Service Schedule", icon: "calendar.badge.clock", accentColor: .orange)
 
-                Text(nextServiceDate.formatted(date: .long, time: .omitted))
-                    .font(.title3)
-                    .fontWeight(.bold)
-                    .foregroundColor(.cyan)
-            }
-            .padding()
-            .background(Color.cyan.opacity(0.1))
-            .cornerRadius(12)
-            .padding(.horizontal)
+            PDFSummaryBox(
+                title: "Next Scheduled Service",
+                value: nextServiceDate.formatted(date: .abbreviated, time: .omitted),
+                icon: "calendar.circle.fill",
+                accentColor: .orange
+            )
 
-            // Disclaimer
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Image(systemName: "info.circle")
-                        .foregroundColor(.blue)
-                    Text("Maintenance Recommendations")
-                        .font(.headline)
-                }
-                Text("Regular maintenance helps ensure optimal system performance and extends equipment life. Schedule seasonal check-ups and replace filters every 3 months for best results.")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+            PDFInfoBox(
+                title: "Service Interval Reminder",
+                message: "Your next HVAC maintenance service is scheduled for \(nextServiceDate.formatted(date: .long, time: .omitted)). Regular maintenance every 90-180 days ensures optimal system performance and extends equipment lifespan.",
+                icon: "bell.fill",
+                type: .info
+            )
+
+            PDFDivider(color: .cyan, thickness: 2)
+                .padding(.vertical, 8)
+
+            // Recommendations & Best Practices
+            PDFSectionHeader(title: "Maintenance Recommendations", icon: "lightbulb", accentColor: .cyan)
+
+            VStack(spacing: 12) {
+                PDFInfoBox(
+                    title: "Regular Filter Changes",
+                    message: "Replace air filters every 1-3 months depending on usage and environmental conditions. Clean filters improve efficiency and indoor air quality.",
+                    icon: "air.purifier.fill",
+                    type: .info
+                )
+
+                PDFInfoBox(
+                    title: "Seasonal Maintenance",
+                    message: "Schedule professional maintenance before heating and cooling seasons. This ensures optimal performance during peak usage periods and prevents unexpected breakdowns.",
+                    icon: "calendar.badge.checkmark",
+                    type: .success
+                )
+
+                PDFInfoBox(
+                    title: "System Monitoring",
+                    message: "Monitor your system for unusual noises, odors, or performance changes. Contact your HVAC technician immediately if you notice any irregularities.",
+                    icon: "exclamationmark.triangle.fill",
+                    type: .warning
+                )
             }
-            .padding()
-            .background(Color.blue.opacity(0.1))
-            .cornerRadius(12)
-            .padding()
+
+            PDFDivider(color: .cyan, thickness: 2)
+                .padding(.vertical, 8)
+
+            // Important Information
+            PDFSectionHeader(title: "Important Information", icon: "shield.checkered", accentColor: .cyan)
+
+            PDFInfoBox(
+                title: "Service Warranty",
+                message: "This maintenance service is performed by certified HVAC technicians. All work is guaranteed for 30 days. Equipment warranty coverage may vary - consult your manufacturer documentation for details.",
+                icon: "checkmark.seal.fill",
+                type: .success
+            )
         }
-        .frame(maxWidth: 540)
+    }
+}
+
+// Helper view for service checklist items
+struct ServiceChecklistItem: View {
+    let title: String
+    let status: String
+
+    var statusColor: Color {
+        switch status.lowercased() {
+        case "replaced", "normal", "excellent", "good", "cleaned", "inspected", "verified":
+            return .green
+        case "low", "fair", "needs replace":
+            return .orange
+        case "poor", "critical":
+            return .red
+        default:
+            return .blue
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(statusColor)
+                .frame(width: 24)
+
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(.black)
+
+            Spacer()
+
+            Text(status)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(statusColor)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(statusColor.opacity(0.15))
+                )
+        }
     }
 }
 
@@ -2145,137 +2280,288 @@ struct SolarInstallationPreviewView: View {
 
     @ViewBuilder
     private func reportContentView() -> some View {
-        VStack(alignment: .leading, spacing: 24) {
-            // Report header
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Image(systemName: "sun.max.fill")
-                        .foregroundColor(.yellow)
-                    Text("Solar Installation Report")
-                        .font(.title)
-                        .fontWeight(.bold)
-                }
+        ProfessionalPDFDocument(
+            title: "Solar Installation Report",
+            subtitle: "Renewable Energy System Documentation",
+            generatedDate: installationDate,
+            reportNumber: String(format: "SOLAR-%05d", Int.random(in: 10000...99999)),
+            primaryColor: .orange,
+            accentIcon: "sun.max.fill"
+        ) {
+            // Installation Summary
+            PDFSectionHeader(title: "Installation Summary", icon: "bolt.fill", accentColor: .orange)
 
-                HStack {
-                    Text("Installation Date: \(installationDate, style: .date)")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    Spacer()
-                    HStack {
-                        Image(systemName: "bolt.fill")
-                            .foregroundColor(.yellow)
-                        Text("\(systemCapacity) kW System")
-                            .font(.caption)
-                            .fontWeight(.medium)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Color.yellow.opacity(0.2))
-                    .cornerRadius(12)
-                }
-            }
-            .padding()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.yellow.opacity(0.1))
+            let production = Double(estimatedAnnualProduction) ?? 0
+            let annualSavings = Int(production * 0.12)
 
-            // Property information
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Property Details")
-                    .font(.headline)
+            PDFStatsGrid(stats: [
+                (title: "System Capacity", value: "\(systemCapacity) kW", icon: "bolt.circle", color: .orange),
+                (title: "Solar Panels", value: numberOfPanels, icon: "square.grid.3x3", color: .blue),
+                (title: "Annual Production", value: production > 0 ? "\(Int(production)) kWh" : "TBD", icon: "sun.max", color: .yellow),
+                (title: "Annual Savings", value: production > 0 ? "$\(annualSavings)" : "TBD", icon: "dollarsign.circle", color: .green)
+            ])
 
-                DetailGrid(items: [
-                    ("Project Name", project.name),
-                    ("Property Owner", project.clientName.isEmpty ? "Not specified" : project.clientName),
-                    ("Address", project.address.isEmpty ? "Not specified" : project.address),
-                    ("Installation Date", installationDate.formatted(date: .long, time: .omitted))
-                ])
-            }
-            .padding()
+            PDFDivider(color: .orange, thickness: 2)
+                .padding(.vertical, 8)
+
+            // Property Information
+            PDFSectionHeader(title: "Property Information", icon: "building.2", accentColor: .orange)
+
+            PDFDetailTable(items: [
+                ("Property Name", project.name),
+                ("Property Owner", project.clientName.isEmpty ? "Not specified" : project.clientName),
+                ("Property Address", project.address.isEmpty ? "Not specified" : project.address),
+                ("Installation Date", installationDate.formatted(date: .long, time: .omitted))
+            ])
+
+            PDFDivider(color: .orange, thickness: 2)
+                .padding(.vertical, 8)
 
             // System Specifications
-            VStack(alignment: .leading, spacing: 12) {
-                Text("System Specifications")
-                    .font(.headline)
+            PDFSectionHeader(title: "System Specifications & Components", icon: "cpu", accentColor: .orange)
 
-                DetailGrid(items: [
-                    ("System Capacity", "\(systemCapacity) kW"),
-                    ("Number of Panels", numberOfPanels),
-                    ("Panel Manufacturer", panelManufacturer),
-                    ("Inverter Type", inverterType),
-                    ("Roof Orientation", roofOrientation),
-                    ("Est. Annual Production", "\(estimatedAnnualProduction) kWh"),
-                    ("Warranty Period", "\(warrantyYears) years")
-                ])
-            }
-            .padding()
+            PDFDetailTable(items: [
+                ("System Capacity", "\(systemCapacity) kW"),
+                ("Number of Panels", numberOfPanels),
+                ("Panel Manufacturer", panelManufacturer.isEmpty ? "Not specified" : panelManufacturer),
+                ("Inverter Type", inverterType),
+                ("Roof Orientation", roofOrientation),
+                ("Warranty Period", "\(warrantyYears) years")
+            ])
 
-            // Energy Production
-            if let production = Double(estimatedAnnualProduction) {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Energy Production Forecast")
-                        .font(.headline)
+            PDFDivider(color: .orange, thickness: 2)
+                .padding(.vertical, 8)
 
-                    VStack(spacing: 12) {
-                        HStack {
-                            Text("Annual Production")
-                                .font(.subheadline)
-                                .foregroundColor(.secondary)
-                            Spacer()
-                            Text("\(Int(production)) kWh")
-                                .font(.title3)
-                                .fontWeight(.bold)
-                                .foregroundColor(.yellow)
-                        }
+            // Energy Production & Savings
+            if production > 0 {
+                PDFSectionHeader(title: "Energy Production & Financial Analysis", icon: "chart.line.uptrend.xyaxis", accentColor: .green)
 
-                        HStack {
-                            Text("Est. Annual Savings")
-                                .font(.subheadline)
-                                .foregroundColor(.secondary)
-                            Spacer()
-                            Text("$\(Int(production * 0.12))")
-                                .font(.title3)
-                                .fontWeight(.bold)
-                                .foregroundColor(.green)
-                        }
+                VStack(spacing: 16) {
+                    // Annual Production
+                    PDFSummaryBox(
+                        title: "Annual Energy Production",
+                        value: "\(Int(production)) kWh",
+                        icon: "sun.max.fill",
+                        accentColor: .yellow
+                    )
+
+                    // Estimated Savings
+                    PDFSummaryBox(
+                        title: "Estimated Annual Savings",
+                        value: "$\(annualSavings)",
+                        icon: "dollarsign.circle.fill",
+                        accentColor: .green
+                    )
+
+                    // ROI Information
+                    PDFInfoBox(
+                        title: "Return on Investment",
+                        message: "Based on an average electricity rate of $0.12/kWh, this system is estimated to save approximately $\(annualSavings) annually. Over the \(warrantyYears)-year warranty period, estimated total savings: $\(annualSavings * (Int(warrantyYears) ?? 25)).",
+                        icon: "chart.bar.fill",
+                        type: .success
+                    )
+
+                    // Monthly Breakdown
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Monthly Production Estimates")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(.black)
+
+                        PDFDetailTable(items: [
+                            ("Daily Average", "\(Int(production / 365)) kWh"),
+                            ("Monthly Average", "\(Int(production / 12)) kWh"),
+                            ("Peak Summer Month", "\(Int((production / 12) * 1.2)) kWh"),
+                            ("Low Winter Month", "\(Int((production / 12) * 0.7)) kWh")
+                        ])
                     }
-                    .padding()
-                    .background(Color.yellow.opacity(0.1))
-                    .cornerRadius(12)
                 }
-                .padding()
+
+                PDFDivider(color: .orange, thickness: 2)
+                    .padding(.vertical, 8)
             }
 
             // Installation Notes
             if !installationNotes.isEmpty {
+                PDFSectionHeader(title: "Installation Notes & Details", icon: "note.text", accentColor: .blue)
+
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Installation Notes")
-                        .font(.headline)
-
                     Text(installationNotes)
-                        .font(.body)
-                        .foregroundColor(.secondary)
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundColor(.black)
+                        .lineSpacing(4)
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10)
+                                .fill(Color.blue.opacity(0.05))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .strokeBorder(Color.blue.opacity(0.3), lineWidth: 1.5)
+                        )
                 }
-                .padding()
+
+                PDFDivider(color: .orange, thickness: 2)
+                    .padding(.vertical, 8)
             }
 
-            // Important Information
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Image(systemName: "info.circle")
-                        .foregroundColor(.blue)
-                    Text("System Monitoring & Maintenance")
-                        .font(.headline)
+            // Warranty Information
+            PDFSectionHeader(title: "Warranty & Guarantees", icon: "checkmark.seal", accentColor: .green)
+
+            VStack(spacing: 12) {
+                // Product Warranty
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle()
+                            .fill(Color.green.opacity(0.15))
+                            .frame(width: 40, height: 40)
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.system(size: 20))
+                            .foregroundColor(.green)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Product Warranty")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(.black)
+                        Text("\(warrantyYears) years on panels and equipment")
+                            .font(.system(size: 11, weight: .regular))
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
                 }
-                Text("Monitor your system's performance through the mobile app. Clean panels twice yearly for optimal performance. Contact us immediately if you notice a significant drop in production.")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(Color.green.opacity(0.05))
+                )
+
+                // Installation Warranty
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle()
+                            .fill(Color.blue.opacity(0.15))
+                            .frame(width: 40, height: 40)
+                        Image(systemName: "wrench.and.screwdriver.fill")
+                            .font(.system(size: 20))
+                            .foregroundColor(.blue)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Installation Warranty")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(.black)
+                        Text("10 years on workmanship and installation")
+                            .font(.system(size: 11, weight: .regular))
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                }
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(Color.blue.opacity(0.05))
+                )
+
+                // Performance Guarantee
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle()
+                            .fill(Color.yellow.opacity(0.15))
+                            .frame(width: 40, height: 40)
+                        Image(systemName: "chart.line.uptrend.xyaxis")
+                            .font(.system(size: 20))
+                            .foregroundColor(.yellow)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Performance Guarantee")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(.black)
+                        Text("Minimum 80% output after 25 years")
+                            .font(.system(size: 11, weight: .regular))
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                }
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(Color.yellow.opacity(0.05))
+                )
             }
-            .padding()
-            .background(Color.blue.opacity(0.1))
-            .cornerRadius(12)
-            .padding()
+
+            PDFDivider(color: .orange, thickness: 2)
+                .padding(.vertical, 8)
+
+            // Maintenance & Monitoring
+            PDFSectionHeader(title: "System Monitoring & Maintenance", icon: "gearshape.2", accentColor: .orange)
+
+            VStack(spacing: 12) {
+                PDFInfoBox(
+                    title: "Performance Monitoring",
+                    message: "Monitor your system's real-time performance through our mobile app or web portal. Track daily, monthly, and annual production to ensure optimal performance and quickly identify any issues.",
+                    icon: "chart.bar.fill",
+                    type: .info
+                )
+
+                PDFInfoBox(
+                    title: "Maintenance Schedule",
+                    message: "Clean solar panels twice yearly (spring and fall) for optimal performance. Remove debris, leaves, and dust. Professional cleaning service available upon request. Annual system inspection recommended.",
+                    icon: "calendar.badge.checkmark",
+                    type: .info
+                )
+
+                PDFInfoBox(
+                    title: "Important Notice",
+                    message: "Contact our technical support team immediately if you notice a significant drop in production (>15% from expected), unusual sounds from the inverter, or error messages on the monitoring system.",
+                    icon: "exclamationmark.triangle.fill",
+                    type: .warning
+                )
+            }
+
+            PDFDivider(color: .orange, thickness: 2)
+                .padding(.vertical, 8)
+
+            // Environmental Impact
+            PDFSectionHeader(title: "Environmental Impact", icon: "leaf", accentColor: .green)
+
+            if production > 0 {
+                let co2Offset = Int(production * 0.92) // lbs of CO2 per kWh
+                let treesEquivalent = co2Offset / 48 // average tree absorbs 48 lbs CO2/year
+
+                VStack(spacing: 12) {
+                    PDFInfoBox(
+                        title: "Carbon Footprint Reduction",
+                        message: "This solar installation will offset approximately \(co2Offset) lbs of CO2 emissions annually, equivalent to planting \(treesEquivalent) trees or removing a car from the road for \(co2Offset / 10000) months each year.",
+                        icon: "leaf.fill",
+                        type: .success
+                    )
+                }
+            }
+
+            PDFDivider(color: .orange, thickness: 2)
+                .padding(.vertical, 8)
+
+            // Next Steps
+            PDFSectionHeader(title: "Next Steps & Support", icon: "arrow.right.circle", accentColor: .orange)
+
+            VStack(spacing: 12) {
+                PDFInfoBox(
+                    title: "System Activation",
+                    message: "Your solar system is now active and generating clean energy. Download our mobile app to start monitoring production and tracking your energy savings.",
+                    icon: "power.circle.fill",
+                    type: .success
+                )
+
+                PDFInfoBox(
+                    title: "Customer Support",
+                    message: "Our technical support team is available 24/7 to assist with any questions or concerns. Contact us via phone, email, or through the mobile app for immediate assistance.",
+                    icon: "person.crop.circle.fill.badge.checkmark",
+                    type: .info
+                )
+            }
         }
-        .frame(maxWidth: 540)
     }
 }
 

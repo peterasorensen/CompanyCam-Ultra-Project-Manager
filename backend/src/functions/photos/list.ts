@@ -33,7 +33,7 @@ export const handler: APIGatewayProxyHandler = async (
 
     // Verify project exists and user has access
     const projectResult = await db.query<Project>(
-      'SELECT * FROM projects WHERE id = $1 AND deleted_at IS NULL',
+      'SELECT * FROM projects WHERE LOWER(id::text) = LOWER($1) AND deleted_at IS NULL',
       [projectId]
     );
 
@@ -64,12 +64,12 @@ export const handler: APIGatewayProxyHandler = async (
     // Optional tag filter
     const tag = queryParams.tag;
 
-    // Build query
-    let whereClause = 'WHERE project_id = $1';
+    // Build query - match current schema
+    let whereClause = 'WHERE LOWER(project_id::text) = LOWER($1) AND deleted_at IS NULL';
     const params: any[] = [projectId];
 
     if (tag) {
-      whereClause += ` AND ai_tags @> $2`;
+      whereClause += ` AND tags @> $2`;
       params.push(JSON.stringify([tag]));
     }
 
@@ -86,9 +86,9 @@ export const handler: APIGatewayProxyHandler = async (
         u.first_name as user_first_name,
         u.last_name as user_last_name
        FROM photos p
-       LEFT JOIN users u ON p.user_id = u.id
+       LEFT JOIN users u ON p.uploaded_by = u.id
        ${whereClause}
-       ORDER BY p.captured_at DESC
+       ORDER BY p.created_at DESC
        LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
       [...params, limit, offset]
     );
@@ -99,16 +99,23 @@ export const handler: APIGatewayProxyHandler = async (
       result.rows.map((photo) => ({
         id: photo.id,
         projectId: photo.project_id,
-        userId: photo.user_id,
-        userName: `${(photo as any).user_first_name} ${(photo as any).user_last_name}`,
+        checklistId: (photo as any).checklist_id,
+        uploadedBy: (photo as any).uploaded_by,
+        userName: `${(photo as any).user_first_name || ''} ${(photo as any).user_last_name || ''}`.trim(),
         url: photo.url,
-        thumbnailUrl: photo.thumbnail_url,
-        caption: photo.caption,
-        aiTags: photo.ai_tags,
-        aiDescription: photo.ai_description,
-        metadata: photo.metadata,
-        capturedAt: photo.captured_at,
-        createdAt: photo.created_at,
+        s3Key: (photo as any).s3_key,
+        s3Bucket: (photo as any).s3_bucket,
+        thumbnailUrl: (photo as any).thumbnail_url,
+        caption: (photo as any).caption,
+        tags: (photo as any).tags || [],
+        metadata: photo.metadata || {},
+        aiAnalysis: (photo as any).ai_analysis || {},
+        inferenceData: (photo as any).inference_data || {},
+        inferenceImageUrl: (photo as any).inference_image_url,
+        originalImageUrl: (photo as any).original_image_url,
+        modelVersion: (photo as any).model_version,
+        createdAt: (photo as any).created_at,
+        updatedAt: (photo as any).updated_at,
       })),
       200,
       {

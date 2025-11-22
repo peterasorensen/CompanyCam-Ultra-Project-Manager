@@ -128,33 +128,25 @@ class VoiceProcessingService: NSObject {
         currentTranscript = ""
     }
 
-    // MARK: - Voice Command Processing
+    // MARK: - Voice Command Processing (Deprecated - use VoiceInputView instead)
 
+    @available(*, deprecated, message: "Use VoiceInputView with NLPService.parseVoiceCommands instead")
     func processVoiceCommand(
         _ transcript: String,
         checklist: Checklist,
         user: String
     ) async throws -> VoiceCommandResult {
-        // Use NLP service to understand intent
-        let intent = try await nlpService.processNaturalLanguageInput(transcript, checklist: checklist)
-
-        // Execute the intent
-        let result = VoiceCommandResult(
-            intent: intent,
-            transcript: transcript,
-            executedSuccessfully: false,
-            affectedItems: [],
-            responseMessage: intent.naturalLanguageResponse
-        )
-
-        return result
+        // This is deprecated - voice commands now go through VoiceInputView -> NLPService.parseVoiceCommands
+        throw VoiceError.unsupportedLanguage // Placeholder error
     }
 
+    @available(*, deprecated, message: "Use VoiceInputView with NLPService.parseVoiceCommands instead")
     func processVoiceQuery(
         _ transcript: String,
         checklist: Checklist
     ) async throws -> QueryResponse {
-        return try await nlpService.processVoiceQuery(transcript, checklist: checklist)
+        // This is deprecated - voice commands now go through VoiceInputView -> NLPService.parseVoiceCommands
+        throw VoiceError.unsupportedLanguage // Placeholder error
     }
 
     // MARK: - Voice Feedback (P2 Feature)

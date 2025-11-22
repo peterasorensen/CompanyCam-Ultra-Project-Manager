@@ -142,12 +142,14 @@ export const handler: APIGatewayProxyHandler = async (
     const { projectId, checklistId, fileName, fileType, imageData, caption } = validation.data;
 
     // Verify project exists and user has access
+    // Use LOWER() for case-insensitive UUID comparison
     const projectResult = await db.query<Project>(
-      'SELECT * FROM projects WHERE id = $1 AND deleted_at IS NULL',
+      'SELECT * FROM projects WHERE LOWER(id::text) = LOWER($1) AND deleted_at IS NULL',
       [projectId]
     );
 
     if (projectResult.rows.length === 0) {
+      logger.error('Project not found', { projectId, normalizedId: projectId.toLowerCase() });
       return notFoundResponse('Project');
     }
 

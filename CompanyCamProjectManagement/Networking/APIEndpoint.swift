@@ -61,6 +61,7 @@ enum APIEndpoint {
     case detectMaterials(photoId: String)
     case estimateVolume(photoId: String)
     case processVoiceCommand
+    case parseVoiceCommands
 
     // MARK: - Sync
     case syncStatus
@@ -96,7 +97,7 @@ enum APIEndpoint {
         case .deleteProject(let id): return "/projects/\(id)"
 
         // Photos
-        case .photos(let projectId): return "/projects/\(projectId)/photos"
+        case .photos: return "/photos"
         case .photo(let id): return "/photos/\(id)"
         case .uploadPhoto(let projectId): return "/projects/\(projectId)/photos"
         case .uploadAndInferPhoto: return "/photos/upload-and-infer"
@@ -134,6 +135,7 @@ enum APIEndpoint {
         case .detectMaterials(let photoId): return "/ai/detect-materials/\(photoId)"
         case .estimateVolume(let photoId): return "/ai/estimate-volume/\(photoId)"
         case .processVoiceCommand: return "/ai/voice-command"
+        case .parseVoiceCommands: return "/voice/parse-commands"
 
         // Sync
         case .syncStatus: return "/sync/status"
@@ -161,6 +163,8 @@ enum APIEndpoint {
              .syncPhotos(let since),
              .syncChecklists(let since):
             return ["since": ISO8601DateFormatter().string(from: since)]
+        case .photos(let projectId):
+            return ["projectId": projectId]
         default:
             return nil
         }

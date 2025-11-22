@@ -34,7 +34,7 @@ export const handler: APIGatewayProxyHandler = async (
       `SELECT c.*
        FROM checklists c
        LEFT JOIN projects p ON c.project_id = p.id
-       WHERE c.project_id = $1
+       WHERE LOWER(c.project_id::text) = LOWER($1)
          AND c.is_archived = FALSE
          AND p.deleted_at IS NULL
        ORDER BY c.is_default DESC, c.updated_at DESC`,

@@ -53,7 +53,7 @@ export const handler: APIGatewayProxyHandler = async (
 
     // Check if project exists and user has access
     const existingResult = await db.query<Project>(
-      'SELECT * FROM projects WHERE id = $1 AND deleted_at IS NULL',
+      'SELECT * FROM projects WHERE LOWER(id::text) = LOWER($1) AND deleted_at IS NULL',
       [projectId]
     );
 

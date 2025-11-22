@@ -14,6 +14,7 @@ struct ChecklistsMainView: View {
     @State private var selectedFilter: ChecklistFilter = .all
     @State private var searchText = ""
     @State private var showingCreateChecklist = false
+    @State private var showingDeleteAlert = false
 
     var allChecklists: [Checklist] {
         projects.flatMap { $0.checklists }
@@ -81,6 +82,7 @@ struct ChecklistsMainView: View {
                                 ChecklistListRow(checklist: checklist)
                             }
                         }
+                        .onDelete(perform: deleteChecklists)
                     }
                     .listStyle(.plain)
                 }
@@ -103,6 +105,52 @@ struct ChecklistsMainView: View {
                     Text("No project available")
                 }
             }
+            .alert("Cannot Delete Default Checklist", isPresented: $showingDeleteAlert) {
+                Button("OK", role: .cancel) { }
+            } message: {
+                Text("The default checklist cannot be deleted. You can create additional checklists and delete those instead.")
+            }
+        }
+    }
+
+    private func deleteChecklists(at offsets: IndexSet) {
+        var hasDefaultChecklist = false
+
+        for index in offsets {
+            let checklist = filteredChecklists[index]
+
+            // Prevent deletion of default checklists
+            if checklist.isDefault {
+                hasDefaultChecklist = true
+                continue
+            }
+
+            // Delete from backend asynchronously
+            Task {
+                do {
+                    try await APIClient.shared.request(
+                        .deleteChecklist(id: checklist.id.uuidString),
+                        method: .delete,
+                        body: nil as String?
+                    ) as EmptyResponse
+                } catch {
+                    print("Failed to delete checklist from backend: \(error)")
+                }
+            }
+
+            // Delete from local storage immediately
+            modelContext.delete(checklist)
+        }
+
+        // Show alert if user tried to delete a default checklist
+        if hasDefaultChecklist {
+            showingDeleteAlert = true
+        }
+
+        do {
+            try modelContext.save()
+        } catch {
+            print("Failed to save after deleting checklist: \(error)")
         }
     }
 

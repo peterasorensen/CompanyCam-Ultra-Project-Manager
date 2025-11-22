@@ -34,7 +34,7 @@ export const handler: APIGatewayProxyHandler = async (
       `SELECT c.*, p.contractor_id
        FROM checklists c
        LEFT JOIN projects p ON c.project_id = p.id
-       WHERE c.id = $1`,
+       WHERE LOWER(c.id::text) = LOWER($1)`,
       [checklistId]
     );
 
@@ -56,7 +56,7 @@ export const handler: APIGatewayProxyHandler = async (
 
     // Delete checklist (CASCADE will delete items)
     await db.query(
-      'DELETE FROM checklists WHERE id = $1',
+      'DELETE FROM checklists WHERE LOWER(id::text) = LOWER($1)',
       [checklistId]
     );
 

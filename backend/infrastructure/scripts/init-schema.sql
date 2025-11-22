@@ -28,13 +28,20 @@ CREATE TABLE IF NOT EXISTS projects (
     metadata JSONB,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    deleted_at TIMESTAMP WITH TIME ZONE
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    -- Additional fields for Lambda compatibility
+    client_name VARCHAR(255),
+    client_email VARCHAR(255),
+    client_phone VARCHAR(50),
+    user_id UUID,
+    custom_fields JSONB DEFAULT '{}'
 );
 
 -- Photos table
 CREATE TABLE IF NOT EXISTS photos (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    checklist_id UUID REFERENCES checklists(id) ON DELETE SET NULL,
     s3_key VARCHAR(500) NOT NULL,
     s3_bucket VARCHAR(255) NOT NULL,
     url TEXT NOT NULL,
@@ -43,7 +50,7 @@ CREATE TABLE IF NOT EXISTS photos (
     tags TEXT[],
     metadata JSONB,
     ai_analysis JSONB,
-    uploaded_by UUID REFERENCES users(id),
+    uploaded_by UUID, -- Stores Cognito user ID, not a foreign key to users table
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     deleted_at TIMESTAMP WITH TIME ZONE,
@@ -91,8 +98,10 @@ CREATE INDEX IF NOT EXISTS idx_projects_client ON projects(client_id);
 CREATE INDEX IF NOT EXISTS idx_projects_contractor ON projects(contractor_id);
 CREATE INDEX IF NOT EXISTS idx_projects_status ON projects(status);
 CREATE INDEX IF NOT EXISTS idx_projects_deleted ON projects(deleted_at);
+CREATE INDEX IF NOT EXISTS idx_projects_user_id ON projects(user_id);
 
 CREATE INDEX IF NOT EXISTS idx_photos_project ON photos(project_id);
+CREATE INDEX IF NOT EXISTS idx_photos_checklist ON photos(checklist_id);
 CREATE INDEX IF NOT EXISTS idx_photos_deleted ON photos(deleted_at);
 CREATE INDEX IF NOT EXISTS idx_photos_model_version ON photos(model_version);
 CREATE INDEX IF NOT EXISTS idx_photos_inference_data ON photos USING GIN (inference_data);

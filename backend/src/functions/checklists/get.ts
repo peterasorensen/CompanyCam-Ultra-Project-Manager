@@ -31,7 +31,7 @@ export const handler: APIGatewayProxyHandler = async (
 
     // Get checklist
     const checklistResult = await db.query<Checklist>(
-      `SELECT * FROM checklists WHERE id = $1`,
+      `SELECT * FROM checklists WHERE LOWER(id::text) = LOWER($1)`,
       [checklistId]
     );
 
@@ -44,7 +44,7 @@ export const handler: APIGatewayProxyHandler = async (
     // Get checklist items
     const itemsResult = await db.query<ChecklistItem>(
       `SELECT * FROM checklist_items
-       WHERE checklist_id = $1
+       WHERE LOWER(checklist_id::text) = LOWER($1)
        ORDER BY order_index ASC`,
       [checklistId]
     );

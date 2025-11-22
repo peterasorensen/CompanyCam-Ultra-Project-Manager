@@ -73,7 +73,7 @@ export const handler: APIGatewayProxyHandler = async (
 
     // Get existing item
     const itemResult = await db.query<ChecklistItem>(
-      'SELECT * FROM checklist_items WHERE id = $1',
+      'SELECT * FROM checklist_items WHERE LOWER(id::text) = LOWER($1)',
       [itemId]
     );
 

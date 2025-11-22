@@ -27,7 +27,7 @@ actor APIClient {
         let maxRetries: Int
 
         static let production = Configuration(
-            baseURL: "https://p9j1rtwfbe.execute-api.us-east-1.amazonaws.com/prod",
+            baseURL: "https://k480ftwid8.execute-api.us-east-1.amazonaws.com/prod",
             webSocketURL: "wss://your-websocket-id.execute-api.us-east-1.amazonaws.com/prod",
             timeout: 30,
             maxRetries: 3
@@ -76,9 +76,14 @@ actor APIClient {
         headers: [String: String] = [:],
         isRetryAfterRefresh: Bool = false
     ) async throws -> T {
+        print("🚀 APIClient.request called:")
+        print("   Method: \(method.rawValue)")
+        print("   Endpoint: \(endpoint)")
+
         var lastError: Error?
 
         for attempt in 0..<retryPolicy.maxRetries {
+            print("   Attempt \(attempt + 1) of \(retryPolicy.maxRetries)")
             do {
                 let request = try await buildRequest(
                     endpoint: endpoint,
@@ -200,6 +205,12 @@ actor APIClient {
         let url = baseURL.appendingPathComponent(endpoint.path)
         var urlComponents = URLComponents(url: url, resolvingAgainstBaseURL: false)
 
+        print("🌐 Building request:")
+        print("   Base URL: \(baseURL.absoluteString)")
+        print("   Endpoint path: \(endpoint.path)")
+        print("   Combined URL: \(url.absoluteString)")
+        print("   Method: \(method.rawValue)")
+
         // Add query parameters for GET requests
         if method == .get, let parameters = endpoint.parameters {
             urlComponents?.queryItems = parameters.map {
@@ -208,8 +219,11 @@ actor APIClient {
         }
 
         guard let finalURL = urlComponents?.url else {
+            print("❌ Failed to create final URL from components")
             throw APIError.invalidURL
         }
+
+        print("   Final URL: \(finalURL.absoluteString)")
 
         var request = URLRequest(url: finalURL)
         request.httpMethod = method.rawValue

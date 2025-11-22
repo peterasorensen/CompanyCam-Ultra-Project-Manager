@@ -12,8 +12,8 @@ import UIKit
 @Model
 final class Photo {
     var id: UUID
-    var s3Url: String // Primary S3 URL for the original image
-    var s3Key: String // S3 object key
+    var s3Url: String = "" // Primary S3 URL for the original image
+    var s3Key: String = "" // S3 object key
     var captureDate: Date
     var location: String
     var tags: [String]
@@ -92,9 +92,9 @@ final class Photo {
 // Inference data structure
 struct InferenceData: Codable {
     let predictions: [Prediction]
-    let tags: [String]
+    let tags: [String]?
     let imageSize: ImageSize?
-    let predictionCount: Int
+    let predictionCount: Int?
 
     struct Prediction: Codable {
         let `class`: String

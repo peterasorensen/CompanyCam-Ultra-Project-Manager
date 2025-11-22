@@ -55,7 +55,7 @@ export const handler: APIGatewayProxyHandler = async (
 
     // Verify project exists and user has access
     const projectResult = await db.query<Project>(
-      'SELECT * FROM projects WHERE id = $1 AND deleted_at IS NULL',
+      'SELECT * FROM projects WHERE LOWER(id::text) = LOWER($1) AND deleted_at IS NULL',
       [projectId]
     );
 
@@ -78,7 +78,7 @@ export const handler: APIGatewayProxyHandler = async (
     // Verify checklist if provided
     if (checklistId) {
       const checklistResult = await db.query(
-        'SELECT * FROM checklists WHERE id = $1 AND project_id = $2 AND deleted_at IS NULL',
+        'SELECT * FROM checklists WHERE LOWER(id::text) = LOWER($1) AND LOWER(project_id::text) = LOWER($2) AND deleted_at IS NULL',
         [checklistId, projectId]
       );
 

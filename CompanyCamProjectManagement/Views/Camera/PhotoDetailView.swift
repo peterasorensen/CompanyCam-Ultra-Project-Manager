@@ -11,12 +11,34 @@ import SwiftData
 struct PhotoDetailView: View {
     @Bindable var photo: Photo
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
     @Query private var checklistItems: [ChecklistItem]
     @State private var showingBoundingBoxes = true
     @State private var selectedAnnotation: PhotoAnnotation?
     @State private var showingTagEditor = false
     @State private var showingChecklistPicker = false
+    @State private var showingDeleteAlert = false
+    @State private var isDeleting = false
+    @State private var deleteError: Error?
     @State private var zoomScale: CGFloat = 1.0
+    @State private var loadedImageSize: CGSize? // Track actual loaded image dimensions
+
+    private func calculateImageSize(imageSize: CGSize, containerSize: CGSize) -> CGSize {
+        let imageAspect = imageSize.width / imageSize.height
+        let containerAspect = containerSize.width / containerSize.height
+
+        if imageAspect > containerAspect {
+            // Image is wider - fit to width
+            let width = containerSize.width
+            let height = containerSize.width / imageAspect
+            return CGSize(width: width, height: height)
+        } else {
+            // Image is taller - fit to height
+            let width = containerSize.height * imageAspect
+            let height = containerSize.height
+            return CGSize(width: width, height: height)
+        }
+    }
 
     private var attachedChecklistItem: ChecklistItem? {
         guard let checklistItemId = photo.checklistItemId,
@@ -42,18 +64,21 @@ struct PhotoDetailView: View {
                 GeometryReader { geometry in
                     ZStack {
                         // Main photo from S3
-                        AsyncS3Image(url: photo.s3Url, contentMode: .fit)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                        // Bounding boxes overlay
-                        if showingBoundingBoxes {
-                            ForEach(photo.detectedObjects) { object in
-                                DetectedObjectBoxView(
-                                    object: object,
-                                    frameSize: geometry.size
-                                )
-                            }
+                        AsyncS3Image(url: photo.s3Url, contentMode: .fit) { loadedImage in
+                            // Store actual loaded image size when image loads
+                            loadedImageSize = loadedImage.size
+                            print("📐 Loaded image size: \(loadedImage.size)")
                         }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                        // Bounding boxes overlay - using inference data (same as PhotoPreviewView)
+                        PhotoDetailBoundingBoxOverlay(
+                            showingBoundingBoxes: showingBoundingBoxes,
+                            inferenceData: photo.inferenceData,
+                            containerSize: geometry.size,
+                            loadedImageSize: loadedImageSize,
+                            calculateImageSize: calculateImageSize
+                        )
 
                         // Annotations overlay
                         ForEach(photo.annotations) { annotation in
@@ -229,14 +254,14 @@ struct PhotoDetailView: View {
                         }
                     }
 
-                    // Detected objects
-                    if !photo.detectedObjects.isEmpty {
+                    // Detected objects - using inference data
+                    if let inferenceData = photo.inferenceData, !inferenceData.predictions.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("AI Detections")
                                 .font(.headline)
 
-                            ForEach(photo.detectedObjects) { object in
-                                DetectedObjectRow(object: object)
+                            ForEach(Array(inferenceData.predictions.enumerated()), id: \.offset) { index, prediction in
+                                DetectedPredictionRow(prediction: prediction)
                             }
                         }
                     }
@@ -325,6 +350,45 @@ struct PhotoDetailView: View {
         }
         .navigationTitle("Photo Details")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(role: .destructive) {
+                    showingDeleteAlert = true
+                } label: {
+                    Image(systemName: "trash")
+                        .foregroundColor(.red)
+                }
+            }
+        }
+        .alert("Delete Photo", isPresented: $showingDeleteAlert) {
+            Button("Cancel", role: .cancel) { }
+            Button("Delete", role: .destructive) {
+                deletePhoto()
+            }
+        } message: {
+            Text("Are you sure you want to delete this photo? This action cannot be undone.")
+        }
+        .alert("Delete Failed", isPresented: .constant(deleteError != nil)) {
+            Button("OK") {
+                deleteError = nil
+            }
+        } message: {
+            if let error = deleteError {
+                Text(error.localizedDescription)
+            }
+        }
+        .overlay {
+            if isDeleting {
+                ZStack {
+                    Color.black.opacity(0.3)
+                        .ignoresSafeArea()
+                    ProgressView("Deleting photo...")
+                        .padding()
+                        .background(Color(UIColor.systemBackground))
+                        .cornerRadius(10)
+                }
+            }
+        }
         .sheet(isPresented: $showingTagEditor) {
             TagEditorView(tags: Binding(
                 get: { photo.tags },
@@ -370,44 +434,175 @@ struct PhotoDetailView: View {
         photo.checklistItemId = nil
         try? modelContext.save()
     }
+
+    private func deletePhoto() {
+        isDeleting = true
+        deleteError = nil
+
+        Task {
+            do {
+                // Call PhotoService to delete photo from backend and local storage
+                try await PhotoService.shared.deletePhoto(
+                    photo: photo,
+                    context: modelContext
+                )
+
+                // Dismiss the view after successful deletion
+                await MainActor.run {
+                    isDeleting = false
+                    dismiss()
+                }
+
+                print("✅ Photo deleted successfully")
+            } catch {
+                print("❌ Failed to delete photo: \(error)")
+                await MainActor.run {
+                    isDeleting = false
+                    deleteError = error
+                }
+            }
+        }
+    }
 }
 
-struct DetectedObjectBoxView: View {
-    let object: DetectedObject
-    let frameSize: CGSize
+// MARK: - Bounding Box Views for Detail Page
+
+struct PhotoDetailBoundingBoxOverlay: View {
+    let showingBoundingBoxes: Bool
+    let inferenceData: InferenceData?
+    let containerSize: CGSize
+    let loadedImageSize: CGSize? // Actual image size from AsyncS3Image
+    let calculateImageSize: (CGSize, CGSize) -> CGSize
 
     var body: some View {
-        let rect = CGRect(
-            x: object.boundingBox.x * frameSize.width,
-            y: object.boundingBox.y * frameSize.height,
-            width: object.boundingBox.width * frameSize.width,
-            height: object.boundingBox.height * frameSize.height
-        )
+        Group {
+            if showingBoundingBoxes,
+               let inferenceData = inferenceData,
+               !inferenceData.predictions.isEmpty,
+               let actualImageSize = loadedImageSize { // Wait for image to load
 
-        ZStack(alignment: .topLeading) {
-            Rectangle()
-                .stroke(color, lineWidth: 2)
-                .frame(width: rect.width, height: rect.height)
-                .position(x: rect.midX, y: rect.midY)
+                // Use actual loaded image size (same as PhotoPreviewView)
+                let calculatedImageSize = calculateImageSize(actualImageSize, containerSize)
+                let _ = print("🎯 Using loaded image size: \(actualImageSize)")
+                let _ = print("🎯 Container size: \(containerSize)")
+                let _ = print("🎯 Calculated display size: \(calculatedImageSize)")
 
-            Text("\(object.label) \(Int(object.confidence * 100))%")
-                .font(.caption2)
-                .fontWeight(.bold)
-                .foregroundColor(.white)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .background(color)
-                .cornerRadius(4)
-                .position(x: rect.minX + 40, y: rect.minY - 10)
+                DetailBoundingBoxesView(
+                    predictions: inferenceData.predictions,
+                    imageSize: calculatedImageSize,
+                    containerSize: containerSize,
+                    originalImageSize: actualImageSize // Use actual loaded size for coordinate transformation
+                )
+            }
+        }
+    }
+}
+
+struct DetailBoundingBoxesView: View {
+    let predictions: [InferenceData.Prediction]
+    let imageSize: CGSize
+    let containerSize: CGSize
+    let originalImageSize: CGSize
+
+    var body: some View {
+        ZStack {
+            ForEach(Array(predictions.enumerated()), id: \.offset) { index, prediction in
+                DetailBoundingBox(
+                    prediction: prediction,
+                    imageSize: imageSize,
+                    containerSize: containerSize,
+                    originalImageSize: originalImageSize
+                )
+            }
+        }
+    }
+}
+
+struct DetailBoundingBox: View {
+    let prediction: InferenceData.Prediction
+    let imageSize: CGSize
+    let containerSize: CGSize
+    let originalImageSize: CGSize
+
+    private var boxColor: Color {
+        if prediction.confidence >= 0.8 {
+            return .red
+        } else if prediction.confidence >= 0.6 {
+            return .orange
+        } else {
+            return .yellow
         }
     }
 
-    private var color: Color {
-        switch object.objectType {
-        case .damage: return .red
-        case .material: return .green
-        case .equipment: return .blue
-        case .general: return .yellow
+    private var calculatedRect: CGRect {
+        // Calculate the offset to center the image in the container
+        let xOffset = (containerSize.width - imageSize.width) / 2
+        let yOffset = (containerSize.height - imageSize.height) / 2
+
+        // Normalize from absolute pixels to 0-1 range using original dimensions
+        let normalizedCenterX = prediction.bbox.x / originalImageSize.width
+        let normalizedCenterY = prediction.bbox.y / originalImageSize.height
+        let normalizedWidth = prediction.bbox.width / originalImageSize.width
+        let normalizedHeight = prediction.bbox.height / originalImageSize.height
+
+        // Scale to display size
+        let boxWidth = normalizedWidth * imageSize.width
+        let boxHeight = normalizedHeight * imageSize.height
+        let centerX = normalizedCenterX * imageSize.width
+        let centerY = normalizedCenterY * imageSize.height
+
+        // Convert from center-based to top-left coordinates with offset
+        let x = centerX - (boxWidth / 2) + xOffset
+        let y = centerY - (boxHeight / 2) + yOffset
+
+        return CGRect(x: x, y: y, width: boxWidth, height: boxHeight)
+    }
+
+    var body: some View {
+        let rect = calculatedRect
+
+        ZStack(alignment: .topLeading) {
+            // Bounding box with gradient border
+            RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [boxColor, boxColor.opacity(0.6)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 3
+                )
+                .frame(width: rect.width, height: rect.height)
+                .position(x: rect.midX, y: rect.midY)
+                .shadow(color: boxColor.opacity(0.3), radius: 6, x: 0, y: 3)
+
+            // Label with background
+            HStack(spacing: 6) {
+                Text(prediction.class)
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+
+                Text("\(Int(prediction.confidence * 100))%")
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundColor(.white.opacity(0.9))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                ZStack {
+                    Capsule()
+                        .fill(boxColor)
+                    Capsule()
+                        .fill(.ultraThinMaterial)
+                        .opacity(0.3)
+                }
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.white.opacity(0.2), lineWidth: 1)
+            )
+            .shadow(color: boxColor.opacity(0.4), radius: 4, x: 0, y: 2)
+            .position(x: rect.midX, y: rect.minY - 18)
         }
     }
 }
@@ -430,34 +625,35 @@ struct AnnotationMarkerView: View {
     }
 }
 
-struct DetectedObjectRow: View {
-    let object: DetectedObject
+struct DetectedPredictionRow: View {
+    let prediction: InferenceData.Prediction
 
     var body: some View {
         HStack {
-            Image(systemName: iconForType(object.objectType))
-                .foregroundColor(colorForType(object.objectType))
+            Image(systemName: iconForPrediction)
+                .foregroundColor(colorForConfidence)
                 .frame(width: 30)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(object.label)
+                Text(prediction.class)
                     .font(.subheadline)
                     .fontWeight(.medium)
 
-                Text(object.objectType.rawValue)
+                Text("Confidence: \(Int(prediction.confidence * 100))%")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
 
             Spacer()
 
-            Text("\(Int(object.confidence * 100))%")
+            // Confidence badge with color based on confidence level
+            Text("\(Int(prediction.confidence * 100))%")
                 .font(.caption)
                 .fontWeight(.medium)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .background(Color.blue.opacity(0.2))
-                .foregroundColor(.blue)
+                .background(colorForConfidence.opacity(0.2))
+                .foregroundColor(colorForConfidence)
                 .cornerRadius(8)
         }
         .padding()
@@ -465,21 +661,17 @@ struct DetectedObjectRow: View {
         .cornerRadius(8)
     }
 
-    private func iconForType(_ type: DetectedObjectType) -> String {
-        switch type {
-        case .damage: return "exclamationmark.triangle.fill"
-        case .material: return "cube.fill"
-        case .equipment: return "wrench.and.screwdriver.fill"
-        case .general: return "eye.fill"
-        }
+    private var iconForPrediction: String {
+        return "exclamationmark.triangle.fill"
     }
 
-    private func colorForType(_ type: DetectedObjectType) -> Color {
-        switch type {
-        case .damage: return .red
-        case .material: return .green
-        case .equipment: return .blue
-        case .general: return .orange
+    private var colorForConfidence: Color {
+        if prediction.confidence >= 0.8 {
+            return .red
+        } else if prediction.confidence >= 0.6 {
+            return .orange
+        } else {
+            return .yellow
         }
     }
 }

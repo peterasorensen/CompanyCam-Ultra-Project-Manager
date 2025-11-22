@@ -24,6 +24,16 @@ struct VoiceInputView: View {
     @State private var errorMessage: String?
     @State private var showError = false
 
+    // NLP Service for intelligent command parsing
+    private let nlpService: NLPService
+
+    init(checklist: Checklist) {
+        self.checklist = checklist
+        // Initialize NLP service with OpenAI API key from config
+        let apiKey = AppConfiguration.openAIAPIKey
+        self.nlpService = NLPService(apiKey: apiKey)
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -252,7 +262,12 @@ struct VoiceInputView: View {
 
                 await MainActor.run {
                     recognizedText = transcribedText
-                    processCommands(transcribedText)
+                }
+
+                // Use intelligent NLP parsing with OpenAI
+                await processCommandsWithAI(transcribedText)
+
+                await MainActor.run {
                     isProcessing = false
                 }
             } catch {
@@ -266,114 +281,66 @@ struct VoiceInputView: View {
         }
     }
 
-    private func processCommands(_ text: String) {
-        // Parse multiple actions from natural language
-        // Split by common delimiters: "and", "then", commas
-        let segments = text.components(separatedBy: CharacterSet(charactersIn: ","))
-            .flatMap { $0.components(separatedBy: " and ") }
-            .flatMap { $0.components(separatedBy: " then ") }
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
+    private func processCommandsWithAI(_ text: String) async {
+        do {
+            print("🤖 Processing with OpenAI: \(text)")
 
-        var commands: [VoiceCommand] = []
+            // Use NLP service to parse commands with full checklist context
+            let structuredResponse = try await nlpService.parseVoiceCommands(
+                transcript: text,
+                checklist: checklist
+            )
 
-        for segment in segments {
-            let lowercased = segment.lowercased()
+            print("✅ OpenAI Response - Confidence: \(structuredResponse.confidence)")
+            print("📝 Summary: \(structuredResponse.summary)")
 
-            // Check for complete/mark as done
-            if lowercased.contains("mark") && (lowercased.contains("complete") || lowercased.contains("done")) {
-                if let taskTitle = extractQuotedText(from: segment) ?? extractTaskTitleForMark(from: segment) {
-                    commands.append(.completeTask(taskTitle: taskTitle))
+            // Convert structured commands to VoiceCommand enum
+            var commands: [VoiceCommand] = []
+
+            for parsedCommand in structuredResponse.commands {
+                print("📌 Command: \(parsedCommand.action.rawValue) - \(parsedCommand.reasoning)")
+
+                switch parsedCommand.action {
+                case .completeTask:
+                    if let taskTitle = parsedCommand.targetTaskTitle ?? parsedCommand.targetTaskId {
+                        commands.append(.completeTask(taskTitle: taskTitle))
+                    }
+
+                case .uncompleteTask:
+                    if let taskTitle = parsedCommand.targetTaskTitle ?? parsedCommand.targetTaskId {
+                        commands.append(.uncompleteTask(taskTitle: taskTitle))
+                    }
+
+                case .addTask:
+                    if let newTitle = parsedCommand.newTaskTitle {
+                        commands.append(.addTask(taskTitle: newTitle))
+                    }
+
+                case .deleteTask:
+                    if let taskTitle = parsedCommand.targetTaskTitle ?? parsedCommand.targetTaskId {
+                        commands.append(.deleteTask(taskTitle: taskTitle))
+                    }
+
+                case .queryStatus, .queryNext:
+                    commands.append(.queryNext)
+
+                case .unknown:
+                    print("⚠️ Unknown command action")
                 }
             }
-            // Check for uncomplete/mark as incomplete
-            else if lowercased.contains("mark") && (lowercased.contains("incomplete") || lowercased.contains("undone") || lowercased.contains("not done")) {
-                if let taskTitle = extractQuotedText(from: segment) ?? extractTaskTitleForMark(from: segment) {
-                    commands.append(.uncompleteTask(taskTitle: taskTitle))
-                }
+
+            await MainActor.run {
+                processedCommands = commands
+                print("✅ Processed \(commands.count) commands")
             }
-            // Check for add/create
-            else if lowercased.contains("add") || lowercased.contains("create") || lowercased.contains("new") {
-                if let taskTitle = extractQuotedText(from: segment) ?? extractTaskTitleForAdd(from: segment) {
-                    commands.append(.addTask(taskTitle: taskTitle))
-                }
-            }
-            // Check for delete/remove
-            else if lowercased.contains("delete") || lowercased.contains("remove") {
-                if let taskTitle = extractQuotedText(from: segment) ?? extractTaskTitleForDelete(from: segment) {
-                    commands.append(.deleteTask(taskTitle: taskTitle))
-                }
-            }
-            // Check for complete (simple form)
-            else if lowercased.contains("complete") || lowercased.contains("done") {
-                if let taskTitle = extractQuotedText(from: segment) ?? extractTaskTitleSimple(from: segment, keyword: "complete") {
-                    commands.append(.completeTask(taskTitle: taskTitle))
-                }
+
+        } catch {
+            print("❌ AI Processing error: \(error)")
+            await MainActor.run {
+                errorMessage = "Failed to process command: \(error.localizedDescription)"
+                showError = true
             }
         }
-
-        processedCommands = commands
-    }
-
-    private func extractQuotedText(from text: String) -> String? {
-        // Extract text within single or double quotes
-        let pattern = "['\"]([^'\"]+)['\"]"
-        if let regex = try? NSRegularExpression(pattern: pattern),
-           let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-           let range = Range(match.range(at: 1), in: text) {
-            return String(text[range])
-        }
-        return nil
-    }
-
-    private func extractTaskTitleForMark(from text: String) -> String? {
-        let lowercased = text.lowercased()
-        let keywords = ["mark", "as", "complete", "done", "incomplete", "undone", "not done"]
-
-        var words = text.components(separatedBy: " ")
-        words = words.filter { word in
-            !keywords.contains(word.lowercased())
-        }
-
-        let result = words.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-        return result.isEmpty ? nil : result
-    }
-
-    private func extractTaskTitleForAdd(from text: String) -> String? {
-        let keywords = ["add", "create", "new", "task"]
-        var words = text.components(separatedBy: " ")
-
-        // Find the first keyword and take everything after it
-        if let keywordIndex = words.firstIndex(where: { keywords.contains($0.lowercased()) }) {
-            let titleWords = Array(words.dropFirst(keywordIndex + 1))
-            let result = titleWords.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-            return result.isEmpty ? nil : result
-        }
-
-        return nil
-    }
-
-    private func extractTaskTitleForDelete(from text: String) -> String? {
-        let keywords = ["delete", "remove"]
-        var words = text.components(separatedBy: " ")
-
-        if let keywordIndex = words.firstIndex(where: { keywords.contains($0.lowercased()) }) {
-            let titleWords = Array(words.dropFirst(keywordIndex + 1))
-            let result = titleWords.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-            return result.isEmpty ? nil : result
-        }
-
-        return nil
-    }
-
-    private func extractTaskTitleSimple(from text: String, keyword: String) -> String? {
-        let words = text.components(separatedBy: " ")
-        if let keywordIndex = words.firstIndex(where: { $0.lowercased().contains(keyword) }) {
-            let titleWords = Array(words.dropFirst(keywordIndex + 1))
-            let result = titleWords.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-            return result.isEmpty ? nil : result
-        }
-        return nil
     }
 
     private func executeActionsSequentially() {

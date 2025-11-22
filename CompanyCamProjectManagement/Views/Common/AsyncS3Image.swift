@@ -11,14 +11,16 @@ import SwiftUI
 struct AsyncS3Image: View {
     let url: String
     let contentMode: ContentMode
+    var onImageLoaded: ((UIImage) -> Void)?
 
     @State private var image: UIImage?
     @State private var isLoading = false
     @State private var error: Error?
 
-    init(url: String, contentMode: ContentMode = .fill) {
+    init(url: String, contentMode: ContentMode = .fill, onImageLoaded: ((UIImage) -> Void)? = nil) {
         self.url = url
         self.contentMode = contentMode
+        self.onImageLoaded = onImageLoaded
     }
 
     var body: some View {
@@ -60,6 +62,7 @@ struct AsyncS3Image: View {
             await MainActor.run {
                 self.image = loadedImage
                 self.isLoading = false
+                onImageLoaded?(loadedImage)
             }
         } catch {
             await MainActor.run {
@@ -108,8 +111,12 @@ struct S3ImageThumbnail: View {
     }
 
     private func loadImage() async {
-        guard !url.isEmpty else { return }
+        guard !url.isEmpty else {
+            print("⚠️ S3ImageThumbnail: URL is empty, showing placeholder")
+            return
+        }
 
+        print("🔄 S3ImageThumbnail: Loading image from URL: \(url)")
         isLoading = true
 
         do {
@@ -117,10 +124,12 @@ struct S3ImageThumbnail: View {
             await MainActor.run {
                 self.image = loadedImage
                 self.isLoading = false
+                print("✅ S3ImageThumbnail: Successfully loaded image from: \(url)")
             }
         } catch {
             await MainActor.run {
                 self.isLoading = false
+                print("❌ S3ImageThumbnail: Failed to load image from: \(url) - Error: \(error.localizedDescription)")
             }
         }
     }
